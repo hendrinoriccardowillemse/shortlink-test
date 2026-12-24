@@ -265,3 +265,81 @@ describe("paths under the Owner page", () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe("a principal header that has been tampered with", () => {
+  const owner = () => signedInAsOwner()["X-MS-CLIENT-PRINCIPAL"]!;
+  const stranger = () => signedInAs(STRANGER)["X-MS-CLIENT-PRINCIPAL"]!;
+
+  it.each([
+    ["the Owner's principal followed by another one", () => `${owner()}, ${stranger()}`],
+    ["the Owner's principal with junk after it", () => `${owner()}!!junk`],
+    ["the Owner's principal with characters outside base64 inside it", () => `${owner().slice(0, 8)} ~ ${owner().slice(8)}`],
+    ["the Owner's principal in the URL-safe alphabet", () => owner().replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")],
+  ])("is refused with 403: %s", async (_, principal) => {
+    harness = await startHarness();
+    await seedShortLink(harness, "aB3x9Kq2", "https://example.org/private");
+
+    const response = await harness.request("/owner", { headers: { "X-MS-CLIENT-PRINCIPAL": principal() } });
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain("aB3x9Kq2");
+  });
+
+  it("is refused with 403 when the header is sent twice", async () => {
+    harness = await startHarness();
+    const headers = new Headers();
+    headers.append("X-MS-CLIENT-PRINCIPAL", owner());
+    headers.append("X-MS-CLIENT-PRINCIPAL", stranger());
+
+    const response = await harness.request("/owner", { headers });
+
+    expect(response.status).toBe(403);
+  });
+});
+
+describe("other methods on the Owner page", () => {
+  it("send someone not signed in to sign in", async () => {
+    harness = await startHarness();
+
+    const response = await harness.request("/owner", { method: "POST" });
+
+    expect(response.status).toBe(302);
+  });
+
+  it("refuse a principal who isn't the Owner with 403 and an audit event", async () => {
+    harness = await startHarness();
+
+    const response = await harness.request("/owner", { method: "POST", headers: signedInAs(STRANGER) });
+
+    expect(response.status).toBe(403);
+    expect(auditEvents(harness)).toHaveLength(1);
+  });
+
+  it("answer the Owner with 405, uncached", async () => {
+    harness = await startHarness();
+
+    const response = await harness.request("/owner", { method: "DELETE", headers: signedInAsOwner() });
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET, HEAD");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("a Click total that isn't a number", () => {
+  it("is shown as encoded text", async () => {
+    harness = await startHarness();
+    // A tampered row: a restored backup or a write that bypassed the app.
+    await harness.linkStore.insertIfAbsent({
+      shortCode: "Tamper01",
+      destination: "https://example.org/",
+      clickTotal: "<b>9</b>" as unknown as number,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    const page = await (await harness.request("/owner", { headers: signedInAsOwner() })).text();
+
+    expect(page).not.toContain("<b>");
+    expect(page).toContain("<td>&lt;b&gt;9&lt;/b&gt;</td>");
+  });
+});

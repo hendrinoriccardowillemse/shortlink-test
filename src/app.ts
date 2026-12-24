@@ -52,6 +52,13 @@ const sendNotFound = (response: ServerResponse) => {
 
 const TEXT = "text/plain; charset=utf-8";
 
+const isGetOrHead = (request: IncomingMessage) => request.method === "GET" || request.method === "HEAD";
+
+const sendMethodNotAllowed = (response: ServerResponse) => {
+  response.writeHead(405, { Allow: "GET, HEAD", "Content-Type": TEXT, "Cache-Control": "no-store" });
+  response.end("Method not allowed.\n");
+};
+
 export function createApp({ linkStore, clock, generateShortCode, owner, publicHost, log = stdoutLog }: AppDependencies) {
   const links = createLinkService({ linkStore, clock, generateShortCode, log });
   const audit = createAudit(log, clock);
@@ -82,6 +89,7 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
       response.end("Forbidden.\n");
       return;
     }
+    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path !== OWNER_PAGE) return sendNotFound(response);
     const page = renderOwnerPage(await links.list(), publicHost);
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -91,13 +99,10 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     // Only the path is used; never parse it as a URL, so `//host/...` can't be read as a host.
     const path = (request.url ?? "/").split("?", 1)[0]!;
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      response.writeHead(405, { Allow: "GET, HEAD", "Content-Type": TEXT });
-      response.end("Method not allowed.\n");
-      return;
-    }
-    if (path === "/health") return health(response);
+    // The Owner gate comes before anything else under its prefix, every method included.
     if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, request, response);
+    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
+    if (path === "/health") return health(response);
     const shortCode = path.slice(1);
     // Only a GET sends a Visitor on, so only a GET is a Click; HEAD is a preview.
     const destination = !isShortCode(shortCode)
@@ -117,7 +122,7 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
     for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
     handle(request, response).catch((error: unknown) => {
       log("request_failed", errorFields(error));
-      if (!response.headersSent) response.writeHead(500, { "Content-Type": TEXT });
+      if (!response.headersSent) response.writeHead(500, { "Content-Type": TEXT, "Cache-Control": "no-store" });
       response.end("Something went wrong.\n");
     });
   });

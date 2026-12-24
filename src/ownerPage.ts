@@ -24,7 +24,7 @@ const row = (shortLink: StoredLink, publicHost: string) => {
 <td>${anchor(url)}</td>
 <td>${destinationCell}</td>
 <td><time datetime="${created}">${created.slice(0, 10)}</time></td>
-<td>${shortLink.clickTotal}</td>
+<td>${escapeHtml(String(shortLink.clickTotal))}</td>
 </tr>`;
 };
 

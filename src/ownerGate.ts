@@ -24,10 +24,16 @@ interface Claim {
   val: string;
 }
 
+// Strict standard base64, padded. Node's decoder skips characters it doesn't know and stops
+// at padding, so anything else (a second header joined on, junk) must be refused, not decoded.
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})+(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 const parseClaims = (header: string): Claim[] | undefined => {
-  if (header.length > MAX_PRINCIPAL_LENGTH) return undefined;
+  if (header.length > MAX_PRINCIPAL_LENGTH || !BASE64.test(header)) return undefined;
+  const bytes = Buffer.from(header, "base64");
+  if (bytes.toString("base64") !== header) return undefined;
   try {
-    const principal: unknown = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
+    const principal: unknown = JSON.parse(bytes.toString("utf8"));
     const claims = (principal as { claims?: unknown } | null)?.claims;
     if (!Array.isArray(claims)) return undefined;
     const valid = claims.filter(
