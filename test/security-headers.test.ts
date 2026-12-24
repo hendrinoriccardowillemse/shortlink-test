@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { seedShortLink, startHarness, type Harness } from "./harness.js";
+import { seedShortLink, startHarness, type Harness } from "./harness.ts";
 
 let harness: Harness;
 let unreachable: Harness;

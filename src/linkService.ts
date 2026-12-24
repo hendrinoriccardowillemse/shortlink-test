@@ -1,7 +1,7 @@
 // The domain core. Create, list and delete join follow in later chunks.
-import type { Clock } from "./clock.js";
-import type { LinkStore, StoredLink } from "./linkStore.js";
-import { errorFields, type Log } from "./log.js";
+import type { Clock } from "./clock.ts";
+import type { LinkStore, StoredLink } from "./linkStore.ts";
+import { errorFields, type Log } from "./log.ts";
 
 export interface LinkServiceDependencies {
   linkStore: LinkStore;
@@ -15,6 +15,8 @@ export interface LinkService {
   follow(shortCode: string): Promise<string | undefined>;
   /** The Destination of a Short link that works, without adding a Click. */
   destinationOf(shortCode: string): Promise<string | undefined>;
+  /** Every Short link that still works, newest first. */
+  list(): Promise<StoredLink[]>;
 }
 
 // How long a Visitor waits for their Click to be counted before being sent on anyway.
@@ -57,6 +59,7 @@ export function createLinkService({ linkStore, log }: LinkServiceDependencies): 
 
   return {
     destinationOf,
+    list: () => linkStore.list(),
     async follow(shortCode) {
       const destination = await destinationOf(shortCode);
       if (destination !== undefined) await waitAtMost(addClick(shortCode), CLICK_WAIT_MS);

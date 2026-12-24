@@ -1,5 +1,5 @@
 import { RestError, type TableClient } from "@azure/data-tables";
-import type { LinkStore, StoredLink } from "./linkStore.js";
+import type { LinkStore, StoredLink } from "./linkStore.ts";
 
 // One entity per Short code: the Short code is the partition key, so a lookup is a single key read.
 const ROW_KEY = "";
@@ -59,6 +59,14 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
     async get(shortCode) {
       const entity = await read(shortCode);
       return entity && toStoredLink(entity);
+    },
+
+    async list() {
+      const working: StoredLink[] = [];
+      for await (const entity of table.listEntities<LinkEntity>()) {
+        if (entity.deletedAt === undefined && entity.destination !== undefined) working.push(toStoredLink(entity));
+      }
+      return working.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },
 
     async addClick(shortCode) {

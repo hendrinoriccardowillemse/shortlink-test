@@ -1,11 +1,11 @@
 import { TableClient } from "@azure/data-tables";
 import { ManagedIdentityCredential } from "@azure/identity";
-import { createApp } from "./app.js";
-import { systemClock } from "./clock.js";
-import { readConfig } from "./config.js";
-import { stdoutLog } from "./log.js";
-import { generateShortCode } from "./shortCode.js";
-import { createTableLinkStore } from "./tableLinkStore.js";
+import { createApp } from "./app.ts";
+import { systemClock } from "./clock.ts";
+import { readConfig } from "./config.ts";
+import { stdoutLog } from "./log.ts";
+import { generateShortCode } from "./shortCode.ts";
+import { createTableLinkStore } from "./tableLinkStore.ts";
 
 let config;
 try {
@@ -24,6 +24,8 @@ const server = createApp({
   linkStore: createTableLinkStore(table),
   clock: systemClock,
   generateShortCode,
+  owner: config.owner,
+  publicHost: config.publicHost,
   log: stdoutLog,
 });
 server.headersTimeout = 10_000;
