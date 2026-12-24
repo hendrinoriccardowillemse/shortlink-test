@@ -78,7 +78,14 @@ export function createLinkService({ linkStore, clock, generateShortCode, ownHost
       // A Short code already taken, deleted ones included, is never given out again: draw another.
       for (let attempt = 1; attempt <= CREATE_ATTEMPTS; attempt++) {
         const link: StoredLink = { shortCode: generateShortCode(), destination: check.destination, clickTotal: 0, createdAt: clock() };
-        if (await linkStore.insertIfAbsent(link)) return { created: link };
+        let inserted: boolean;
+        try {
+          inserted = await linkStore.insertIfAbsent(link);
+        } catch (error) {
+          log("short_link_not_saved", errorFields(error));
+          return { failed: "The Short link could not be saved. Try again." };
+        }
+        if (inserted) return { created: link };
         log("short_code_taken", { attempt });
       }
       return { failed: "No free Short code was found. Try again." };

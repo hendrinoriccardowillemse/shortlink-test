@@ -178,6 +178,22 @@ export function clickUpdatesBroken(): StorageFaults {
   ];
 }
 
+/** Every insert of a new Short link fails, as if storage answered 503 Server Busy. */
+export function insertsBroken(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "insertsBroken",
+        sendRequest: (request, next) => {
+          if (request.method === "POST") return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
 /** Every Click update takes `ms` milliseconds to reach storage, as when storage is throttling. */
 export function slowClickUpdates(ms: number): StorageFaults {
   return [

@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { generateShortCode } from "../src/shortCode.ts";
-import { OWNER, PUBLIC_HOST, seedDeletedShortLink, seedShortLink, signedInAs, signedInAsOwner, startHarness, type Harness } from "./harness.ts";
+import {
+  insertsBroken,
+  OWNER,
+  PUBLIC_HOST,
+  seedDeletedShortLink,
+  seedShortLink,
+  signedInAs,
+  signedInAsOwner,
+  startHarness,
+  type Harness,
+} from "./harness.ts";
 
 const ORIGIN = `https://${PUBLIC_HOST}`;
 
@@ -390,4 +400,56 @@ describe("a Destination on another host this service answers on", () => {
       expect(await harness.linkStore.get("New00001")).toBeUndefined();
     },
   );
+});
+
+describe("the Origin a browser sends from the Owner page", () => {
+  // A browser sends `Origin: null` on a form POST from a page whose referrer policy is
+  // no-referrer (Fetch: serialize a request origin), so the Owner page must not use it.
+  it("is its own, because the page's referrer policy keeps the origin on same-origin requests", async () => {
+    harness = await startHarness();
+
+    const response = await harness.request("/owner", { headers: signedInAsOwner() });
+
+    expect(response.headers.get("referrer-policy")).toBe("same-origin");
+  });
+});
+
+describe("a create when storage fails", () => {
+  it("shows the Owner page with an error and the Destination kept, and records the create as failed", async () => {
+    harness = await startHarness({ storageFaults: insertsBroken(), clock: () => new Date("2026-05-01T08:30:00Z") });
+
+    const response = await create(harness, "https://example.org/keep-me");
+
+    expect(response.status).toBe(503);
+    const page = await response.text();
+    expect(page).toContain('<p role="alert">The Short link could not be saved. Try again.');
+    expect(page).toContain('value="https://example.org/keep-me"');
+    expect(auditEvents(harness)).toEqual([
+      { event: "audit", action: "short_link_created", actor: "Owner", outcome: "failed", time: "2026-05-01T08:30:00.000Z" },
+    ]);
+    expect(harness.logs.join("\n")).not.toContain("keep-me");
+  });
+});
+
+describe("a chunked create body over the size limit", () => {
+  it("gets 413, not a dropped connection", async () => {
+    harness = await startHarness({ generateShortCode: () => "New00001" });
+    const { cookie } = await openOwnerPage(harness);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 1_000; i++) controller.enqueue(new TextEncoder().encode(i === 0 ? "destination=" : "a".repeat(1_024)));
+        controller.close();
+      },
+    });
+
+    const response = await harness.request("/owner/links", {
+      method: "POST",
+      headers: { ...signedInAsOwner(), Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+
+    expect(response.status).toBe(413);
+    expect(await harness.linkStore.get("New00001")).toBeUndefined();
+  });
 });

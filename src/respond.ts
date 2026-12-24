@@ -12,32 +12,43 @@ const DEFAULT_CSP = `default-src 'none'; base-uri 'none'; form-action 'none'; fr
 // itself; still no inline script or style.
 const OWNER_PAGE_CSP = `default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; ${REPORTING}`;
 
-const securityHeaders = (csp: string): Record<string, string> => ({
+interface Policy {
+  csp: string;
+  referrer: string;
+}
+
+const DEFAULT_POLICY: Policy = { csp: DEFAULT_CSP, referrer: "no-referrer" };
+// A browser sends `Origin: null` on a form post from a no-referrer page (Fetch: serialize a
+// request origin), which the create's Origin check would refuse; same-origin keeps the origin
+// on the page's own posts and still sends nothing to another site.
+const OWNER_PAGE_POLICY: Policy = { csp: OWNER_PAGE_CSP, referrer: "same-origin" };
+
+const securityHeaders = ({ csp, referrer }: Policy): Record<string, string> => ({
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
+  "Referrer-Policy": referrer,
   "Content-Security-Policy": csp,
   "Reporting-Endpoints": `csp="${CSP_REPORT_PATH}"`,
   "Cache-Control": "no-store",
 });
 
-const SECURITY_HEADER_NAMES = new Set(Object.keys(securityHeaders("")).map((name) => name.toLowerCase()));
+const SECURITY_HEADER_NAMES = new Set(Object.keys(securityHeaders(DEFAULT_POLICY)).map((name) => name.toLowerCase()));
 
-const write = (response: ServerResponse, status: number, headers: OutgoingHttpHeaders, body: string, csp: string) => {
+const write = (response: ServerResponse, status: number, headers: OutgoingHttpHeaders, body: string, policy: Policy) => {
   const theirs = Object.entries(headers).filter(([name]) => !SECURITY_HEADER_NAMES.has(name.toLowerCase()));
-  response.writeHead(status, { ...Object.fromEntries(theirs), ...securityHeaders(csp) });
+  response.writeHead(status, { ...Object.fromEntries(theirs), ...securityHeaders(policy) });
   response.end(body);
 };
 
 /** Sends a complete response with the security headers and `Cache-Control: no-store`. */
 export const send = (response: ServerResponse, status: number, headers: OutgoingHttpHeaders = {}, body = "") =>
-  write(response, status, headers, body, DEFAULT_CSP);
+  write(response, status, headers, body, DEFAULT_POLICY);
 
-/** Sends the Owner page, whose policy lets its form post to itself and its own script run. */
+/** Sends the Owner page, whose policies let its form post to itself, with its origin, and its own script run. */
 export const sendOwnerPage = (response: ServerResponse, status: number, headers: OutgoingHttpHeaders, html: string) =>
-  write(response, status, headers, html, OWNER_PAGE_CSP);
+  write(response, status, headers, html, OWNER_PAGE_POLICY);
 
-const CLIENT_ERROR_HEADERS = Object.entries(securityHeaders(DEFAULT_CSP))
+const CLIENT_ERROR_HEADERS = Object.entries(securityHeaders(DEFAULT_POLICY))
   .map(([name, value]) => `${name}: ${value}\r\n`)
   .join("");
 
