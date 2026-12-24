@@ -65,7 +65,7 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
       // Read-modify-write guarded by the ETag, so concurrent Clicks never overwrite each other.
       for (let attempt = 1; attempt <= clickAttempts; attempt++) {
         const entity = await read(shortCode);
-        if (!entity || entity.destination === undefined) return false;
+        if (!entity || entity.destination === undefined || entity.deletedAt !== undefined) return false;
         try {
           await table.updateEntity(
             { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: entity.clickTotal + 1 },

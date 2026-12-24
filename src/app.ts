@@ -20,6 +20,8 @@ const SECURITY_HEADERS: ReadonlyArray<[string, string]> = [
   ["Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"],
 ];
 
+const CLIENT_ERROR_HEADERS = SECURITY_HEADERS.map(([name, value]) => `${name}: ${value}\r\n`).join("");
+
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
 const NOT_FOUND_PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -74,7 +76,7 @@ export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog
     sendNotFound(response);
   };
 
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
     handle(request, response).catch((error: unknown) => {
       log("request_failed", errorFields(error));
@@ -82,4 +84,13 @@ export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog
       response.end("Something went wrong.\n");
     });
   });
+
+  // Requests Node can't parse never reach the handler; answer them with the same headers.
+  server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
+    if (!socket.writable) return socket.destroy();
+    const status = error.code === "HPE_HEADER_OVERFLOW" ? "431 Request Header Fields Too Large" : "400 Bad Request";
+    socket.end(`HTTP/1.1 ${status}\r\n${CLIENT_ERROR_HEADERS}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+  });
+
+  return server;
 }

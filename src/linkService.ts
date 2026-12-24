@@ -1,6 +1,6 @@
 // The domain core. Create, list and delete join follow in later chunks.
 import type { Clock } from "./clock.js";
-import type { LinkStore } from "./linkStore.js";
+import type { LinkStore, StoredLink } from "./linkStore.js";
 import { errorFields, type Log } from "./log.js";
 
 export interface LinkServiceDependencies {
@@ -17,8 +17,21 @@ export interface LinkService {
   destinationOf(shortCode: string): Promise<string | undefined>;
 }
 
+// Checked again on the way out, so a bad row (a restored backup, a bug in create) can
+// never send a Visitor to script, data or a local file.
+const isWebUrl = (text: string) => {
+  const protocol = URL.parse(text)?.protocol;
+  return protocol === "https:" || protocol === "http:";
+};
+
+/** The Destination of a Short link that works; undefined if it is deleted or its Destination is unusable. */
+const workingDestination = (link: StoredLink | undefined) =>
+  link && link.deletedAt === undefined && link.destination !== undefined && isWebUrl(link.destination)
+    ? link.destination
+    : undefined;
+
 export function createLinkService({ linkStore, log }: LinkServiceDependencies): LinkService {
-  const destinationOf = async (shortCode: string) => (await linkStore.get(shortCode))?.destination;
+  const destinationOf = async (shortCode: string) => workingDestination(await linkStore.get(shortCode));
 
   // A Click that can't be counted is dropped: the Visitor is sent on regardless.
   const addClick = async (shortCode: string) => {

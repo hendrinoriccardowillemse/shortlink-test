@@ -142,6 +142,33 @@ describe("a Short link that doesn't work", () => {
     expect(await clickTotalOf(harness, "Deleted1")).toBe(4);
   });
 
+  it("treats a deleted Short link as not found even if its Destination is still stored", async () => {
+    harness = await startHarness();
+    await harness.linkStore.insertIfAbsent({
+      shortCode: "Deleted1",
+      destination: "https://example.org/kept-by-mistake",
+      clickTotal: 4,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      deletedAt: new Date("2026-01-02T00:00:00Z"),
+    });
+
+    const deleted = await notFound("/Deleted1");
+
+    expect(deleted).toEqual(await notFound("/Unknown1"));
+    expect(await clickTotalOf(harness, "Deleted1")).toBe(4);
+  });
+
+  it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd", "not a url"])(
+    "never sends a Visitor to a stored Destination that isn't http or https: %s",
+    async (destination) => {
+      harness = await startHarness();
+      await seedShortLink(harness, "aB3x9Kq2", destination);
+
+      expect(await notFound("/aB3x9Kq2")).toEqual(await notFound("/Unknown1"));
+      expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(0);
+    },
+  );
+
   it.each([
     ["the root", "/"],
     ["7 characters", "/aB3x9Kq"],

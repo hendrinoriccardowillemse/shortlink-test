@@ -1,3 +1,4 @@
+import { connect } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedShortLink, startHarness, type Harness } from "./harness.js";
 
@@ -32,5 +33,25 @@ describe("security headers", () => {
     expect(csp.split(";").map((d) => d.trim())).toEqual(
       expect.arrayContaining(["default-src 'none'", "frame-ancestors 'none'"]),
     );
+  });
+});
+
+describe("security headers on a request too malformed to parse", () => {
+  it("are on the 400 response", async () => {
+    const { hostname, port } = new URL(harness.baseUrl);
+    const raw = await new Promise<string>((resolve, reject) => {
+      const socket = connect(Number(port), hostname, () => socket.write("NOT HTTP AT ALL\r\n\r\n"));
+      let data = "";
+      socket.on("data", (chunk) => (data += chunk.toString()));
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+    });
+    const head = raw.toLowerCase();
+
+    expect(head).toMatch(/^http\/1\.1 400 /);
+    expect(head).toContain("strict-transport-security: max-age=31536000; includesubdomains");
+    expect(head).toContain("x-content-type-options: nosniff");
+    expect(head).toContain("referrer-policy: no-referrer");
+    expect(head).toContain("frame-ancestors 'none'");
   });
 });
