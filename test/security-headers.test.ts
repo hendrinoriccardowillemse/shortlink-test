@@ -15,13 +15,13 @@ afterAll(async () => {
 
 describe("security headers", () => {
   it.each([
-    ["a Short link that works", () => harness.get("/aB3x9Kq2")],
-    ["an unknown Short code", () => harness.get("/Unknown1")],
-    ["a malformed path", () => harness.get("/not-a-short-code")],
-    ["the health endpoint", () => harness.get("/health")],
-    ["the health endpoint when storage is unreachable", () => unreachable.get("/health")],
-    ["a Short link when storage is unreachable", () => unreachable.get("/aB3x9Kq2")],
-    ["a POST to a Short link", () => harness.get("/aB3x9Kq2", { method: "POST" })],
+    ["a Short link that works", () => harness.request("/aB3x9Kq2")],
+    ["an unknown Short code", () => harness.request("/Unknown1")],
+    ["a malformed path", () => harness.request("/not-a-short-code")],
+    ["the health endpoint", () => harness.request("/health")],
+    ["the health endpoint when storage is unreachable", () => unreachable.request("/health")],
+    ["a Short link when storage is unreachable", () => unreachable.request("/aB3x9Kq2")],
+    ["a POST to a Short link", () => harness.request("/aB3x9Kq2", { method: "POST" })],
   ])("are on the response to %s", async (_, send) => {
     const response = await send();
 

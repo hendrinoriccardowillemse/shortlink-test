@@ -1,8 +1,13 @@
 // Starts the whole app in-process against Azurite. Only the clock and the
 // Short code generator are injected; storage is the real Table Storage adapter.
+//
+// One deliberate addition: a test can add Azure SDK pipeline policies that make
+// storage misbehave on the wire (a lost ETag race, a 503). The spec asks for a
+// test of a dropped Click, and Azurite can't be made to fail on demand. These act
+// on the Table Storage REST protocol (update verbs, If-Match), not on app code.
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { AzureNamedKeyCredential, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
+import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
 import { inject } from "vitest";
 import { createApp } from "../src/app.js";
 import type { Clock } from "../src/clock.js";
@@ -14,13 +19,13 @@ import type { LinkStore } from "../src/linkStore.js";
 const AZURITE_ACCOUNT = "devstoreaccount1";
 const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
-export type StorageFault = TableServiceClientOptions["additionalPolicies"];
+export type StorageFaults = TableServiceClientOptions["additionalPolicies"];
 
 export interface HarnessOptions {
   clock?: Clock;
   generateShortCode?: () => string;
   /** Pipeline policies that make storage misbehave, the way a real network or service could. */
-  storageFaults?: StorageFault;
+  storageFaults?: StorageFaults;
   /** Point the app at a storage endpoint that refuses connections. */
   storageUnreachable?: boolean;
 }
@@ -31,11 +36,12 @@ export interface Harness {
   linkStore: LinkStore;
   /** Every log line the app wrote, as it would appear on stdout. */
   logs: string[];
-  get(path: string, init?: RequestInit): Promise<Response>;
+  /** Sends a request (GET unless init says otherwise) without following redirects. */
+  request(path: string, init?: RequestInit): Promise<Response>;
   close(): Promise<void>;
 }
 
-const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFault) =>
+const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFaults) =>
   new TableClient(endpoint, tableName, new AzureNamedKeyCredential(AZURITE_ACCOUNT, AZURITE_KEY), {
     allowInsecureConnection: true,
     retryOptions: { maxRetries: 0 },
@@ -63,7 +69,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     baseUrl,
     linkStore,
     logs,
-    get: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
+    request: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();
@@ -93,7 +99,7 @@ const isClickUpdate = (method: string) => method === "PATCH" || method === "MERG
  * Storage sees a stale ETag on the next `times` Click updates, as if another Click
  * had just won the race each time; Azurite then refuses them with 412.
  */
-export function lostRaces(times: number): StorageFault {
+export function lostRaces(times: number): StorageFaults {
   let left = times;
   return [
     {
@@ -112,15 +118,17 @@ export function lostRaces(times: number): StorageFault {
   ];
 }
 
-/** Every Click update fails at storage with an error that isn't a lost race. */
-export function clickUpdatesBroken(): StorageFault {
+/** Every Click update fails, as if storage answered 503 Server Busy. */
+export function clickUpdatesBroken(): StorageFaults {
   return [
     {
       position: "perCall",
       policy: {
         name: "clickUpdatesBroken",
         sendRequest: (request, next) => {
-          if (isClickUpdate(request.method)) request.url = request.url.replace(/\/links\w+\(/, "/missingtable(");
+          if (isClickUpdate(request.method)) {
+            return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          }
           return next(request);
         },
       },

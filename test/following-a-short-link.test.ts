@@ -12,7 +12,7 @@ describe("a Visitor follows a Short link", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/a/long/path?q=1");
 
-    const response = await harness.get("/aB3x9Kq2");
+    const response = await harness.request("/aB3x9Kq2");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/a/long/path?q=1");
@@ -25,9 +25,9 @@ describe("the Click total", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    await harness.get("/aB3x9Kq2");
-    await harness.get("/aB3x9Kq2");
-    await harness.get("/aB3x9Kq2");
+    await harness.request("/aB3x9Kq2");
+    await harness.request("/aB3x9Kq2");
+    await harness.request("/aB3x9Kq2");
 
     expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(3);
   });
@@ -36,7 +36,7 @@ describe("the Click total", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const responses = await Promise.all(Array.from({ length: 5 }, () => harness!.get("/aB3x9Kq2")));
+    const responses = await Promise.all(Array.from({ length: 5 }, () => harness!.request("/aB3x9Kq2")));
 
     expect(responses.map((r) => r.status)).toEqual([302, 302, 302, 302, 302]);
     expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(5);
@@ -47,7 +47,7 @@ describe("the Click total", () => {
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/one");
     await seedShortLink(harness, "Zz00Yy11", "https://example.org/two");
 
-    await harness.get("/aB3x9Kq2");
+    await harness.request("/aB3x9Kq2");
 
     expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(1);
     expect(await clickTotalOf(harness, "Zz00Yy11")).toBe(0);
@@ -59,7 +59,7 @@ describe("a Click that can't be counted", () => {
     harness = await startHarness({ storageFaults: lostRaces(2) });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const response = await harness.get("/aB3x9Kq2");
+    const response = await harness.request("/aB3x9Kq2");
 
     expect(response.status).toBe(302);
     expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(1);
@@ -69,7 +69,7 @@ describe("a Click that can't be counted", () => {
     harness = await startHarness({ storageFaults: lostRaces(Infinity) });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const response = await harness.get("/aB3x9Kq2");
+    const response = await harness.request("/aB3x9Kq2");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/");
@@ -80,7 +80,7 @@ describe("a Click that can't be counted", () => {
     harness = await startHarness({ storageFaults: clickUpdatesBroken() });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/secret-token");
 
-    const response = await harness.get("/aB3x9Kq2");
+    const response = await harness.request("/aB3x9Kq2");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/secret-token");
@@ -91,7 +91,7 @@ describe("a Click that can't be counted", () => {
     harness = await startHarness({ storageFaults: clickUpdatesBroken() });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/secret-token");
 
-    await harness.get("/aB3x9Kq2");
+    await harness.request("/aB3x9Kq2");
 
     expect(harness.logs.length).toBeGreaterThan(0);
     const logs = harness.logs.join("\n").toLowerCase();
@@ -103,7 +103,7 @@ describe("a Click that can't be counted", () => {
 
 describe("a Short link that doesn't work", () => {
   const notFound = async (path: string) => {
-    const response = await harness!.get(path);
+    const response = await harness!.request(path);
     return {
       status: response.status,
       contentType: response.headers.get("content-type"),
@@ -132,8 +132,8 @@ describe("a Short link that doesn't work", () => {
       deletedAt: new Date("2026-01-02T00:00:00Z"),
     });
 
-    const deleted = await harness.get("/Deleted1");
-    const unknown = await harness.get("/Unknown1");
+    const deleted = await harness.request("/Deleted1");
+    const unknown = await harness.request("/Unknown1");
 
     expect(deleted.status).toBe(404);
     const withoutDate = (r: Response) => [...r.headers].filter(([name]) => name !== "date");
@@ -165,7 +165,7 @@ describe("a Short link that doesn't work", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const response = await harness.get("/aB3x9Kq2?utm_source=chat");
+    const response = await harness.request("/aB3x9Kq2?utm_source=chat");
 
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/");
@@ -177,7 +177,7 @@ describe("requests that aren't a Click", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const response = await harness.get("/aB3x9Kq2", { method: "HEAD" });
+    const response = await harness.request("/aB3x9Kq2", { method: "HEAD" });
 
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/");
@@ -188,7 +188,7 @@ describe("requests that aren't a Click", () => {
     harness = await startHarness();
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
 
-    const response = await harness.get("/aB3x9Kq2", { method });
+    const response = await harness.request("/aB3x9Kq2", { method });
 
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("GET, HEAD");

@@ -11,7 +11,7 @@ describe("the health endpoint", () => {
   it("answers 200 when storage is reachable", async () => {
     harness = await startHarness();
 
-    const response = await harness.get("/health");
+    const response = await harness.request("/health");
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -21,7 +21,7 @@ describe("the health endpoint", () => {
   it("answers 503 with no detail when storage is unreachable", async () => {
     harness = await startHarness({ storageUnreachable: true });
 
-    const response = await harness.get("/health");
+    const response = await harness.request("/health");
 
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("no-store");
