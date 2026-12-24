@@ -11,6 +11,8 @@ export interface Config {
   owner: OwnerIdentity;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
+  /** Other hosts that reach the service, such as the platform's default one; no Destination may be on them either. */
+  ownHostAliases: string[];
 }
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,11 +35,17 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const ownerTenantId = required("OWNER_TENANT_ID");
   const publicHost = required("PUBLIC_HOST");
   const port = Number(env.PORT ?? "8080");
+  // Optional: a comma-separated list.
+  const ownHostAliases = (env.OWN_HOST_ALIASES ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter((host) => host !== "");
 
   // Problems name the setting, never its value.
   if (ownerObjectId && !GUID.test(ownerObjectId)) problems.push("OWNER_OBJECT_ID is not a GUID");
   if (ownerTenantId && !GUID.test(ownerTenantId)) problems.push("OWNER_TENANT_ID is not a GUID");
   if (publicHost && !HOST.test(publicHost)) problems.push("PUBLIC_HOST is not a host name");
+  if (!ownHostAliases.every((host) => HOST.test(host))) problems.push("OWN_HOST_ALIASES has an entry that is not a host name");
 
   if (tableEndpoint && !URL.canParse(tableEndpoint)) problems.push("STORAGE_TABLE_ENDPOINT is not a URL");
   else if (tableEndpoint && new URL(tableEndpoint).protocol !== "https:") problems.push("STORAGE_TABLE_ENDPOINT must use https");
@@ -52,5 +60,6 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     managedIdentityClientId,
     owner: { objectId: ownerObjectId, tenantId: ownerTenantId },
     publicHost: publicHost.toLowerCase(),
+    ownHostAliases: ownHostAliases.map((host) => host.toLowerCase()),
   };
 }

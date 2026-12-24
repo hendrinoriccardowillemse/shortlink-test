@@ -18,9 +18,9 @@ const CONTROL_OR_SPACE = /[\u0000-\u0020\u007f]/;
 
 /**
  * A Destination as it will be stored: the normalised form of an absolute http or https URL
- * that parses cleanly, is at most 2,048 characters and isn't on the service's own host.
+ * that parses cleanly, is at most 2,048 characters and isn't on any of the service's own hosts.
  */
-export function checkDestination(input: string, publicHost: string): DestinationCheck {
+export function checkDestination(input: string, ownHosts: readonly string[]): DestinationCheck {
   const text = input.trim();
   if (text === "") return { reason: REASONS.empty };
   if (text.length > MAX_LENGTH) return { reason: REASONS.tooLong };
@@ -32,6 +32,6 @@ export function checkDestination(input: string, publicHost: string): Destination
   const url = URL.parse(text);
   if (!url || url.hostname === "") return { reason: REASONS.malformed };
   if (url.href.length > MAX_LENGTH) return { reason: REASONS.tooLong };
-  if (url.hostname.replace(/\.$/, "") === publicHost) return { reason: REASONS.ownHost };
+  if (ownHosts.includes(url.hostname.replace(/\.$/, ""))) return { reason: REASONS.ownHost };
   return { destination: url.href };
 }

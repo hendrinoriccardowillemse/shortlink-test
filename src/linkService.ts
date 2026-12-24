@@ -8,8 +8,8 @@ export interface LinkServiceDependencies {
   linkStore: LinkStore;
   clock: Clock;
   generateShortCode: () => string;
-  /** The service's public host, which a Destination may not be on. */
-  publicHost: string;
+  /** Every host that reaches the service, lower case; a Destination may not be on any of them. */
+  ownHosts: readonly string[];
   log: Log;
 }
 
@@ -59,7 +59,7 @@ const waitAtMost = (promise: Promise<void>, ms: number) =>
     });
   });
 
-export function createLinkService({ linkStore, clock, generateShortCode, publicHost, log }: LinkServiceDependencies): LinkService {
+export function createLinkService({ linkStore, clock, generateShortCode, ownHosts, log }: LinkServiceDependencies): LinkService {
   const destinationOf = async (shortCode: string) => workingDestination(await linkStore.get(shortCode));
 
   // A Click that can't be counted is dropped: the Visitor is sent on regardless.
@@ -73,7 +73,7 @@ export function createLinkService({ linkStore, clock, generateShortCode, publicH
 
   return {
     async create(input) {
-      const check = checkDestination(input, publicHost);
+      const check = checkDestination(input, ownHosts);
       if ("reason" in check) return { rejected: check.reason };
       // A Short code already taken, deleted ones included, is never given out again: draw another.
       for (let attempt = 1; attempt <= CREATE_ATTEMPTS; attempt++) {

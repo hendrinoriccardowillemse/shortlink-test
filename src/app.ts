@@ -18,6 +18,8 @@ export interface AppDependencies {
   owner: OwnerIdentity;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
+  /** Other hosts that reach the service, which no Destination may be on either. */
+  ownHostAliases?: string[];
   log?: Log;
 }
 
@@ -46,8 +48,16 @@ const sendForbidden = (response: ServerResponse) => send(response, 403, { "Conte
 const sendMethodNotAllowed = (response: ServerResponse, allow = "GET, HEAD") =>
   send(response, 405, { Allow: allow, "Content-Type": TEXT }, "Method not allowed.\n");
 
-export function createApp({ linkStore, clock, generateShortCode, owner, publicHost, log = stdoutLog }: AppDependencies) {
-  const links = createLinkService({ linkStore, clock, generateShortCode, publicHost, log });
+export function createApp({
+  linkStore,
+  clock,
+  generateShortCode,
+  owner,
+  publicHost,
+  ownHostAliases = [],
+  log = stdoutLog,
+}: AppDependencies) {
+  const links = createLinkService({ linkStore, clock, generateShortCode, ownHosts: [publicHost, ...ownHostAliases], log });
   const audit = createAudit(log, clock);
   const ownOrigin = `https://${publicHost}`;
 

@@ -26,6 +26,7 @@ const server = createApp({
   generateShortCode,
   owner: config.owner,
   publicHost: config.publicHost,
+  ownHostAliases: config.ownHostAliases,
   log: stdoutLog,
 });
 server.headersTimeout = 10_000;

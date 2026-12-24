@@ -373,3 +373,21 @@ describe("a create from a signed-in principal who isn't the Owner", () => {
     expect(auditEvents(harness)).toMatchObject([{ action: "owner_page_refused", actor: "refused", outcome: "refused" }]);
   });
 });
+
+describe("a Destination on another host this service answers on", () => {
+  it.each(["shortlink.niceriver-1234.southafricanorth.azurecontainerapps.io", "SHORTLINK.NICERIVER-1234.SOUTHAFRICANORTH.AZURECONTAINERAPPS.IO."])(
+    "is refused as a Short link on this service: %s",
+    async (host) => {
+      harness = await startHarness({
+        generateShortCode: () => "New00001",
+        ownHostAliases: ["shortlink.niceriver-1234.southafricanorth.azurecontainerapps.io"],
+      });
+
+      const response = await create(harness, `https://${host}/aB3x9Kq2`);
+
+      expect(response.status).toBe(422);
+      expect(await response.text()).toContain('<p role="alert">That Destination is a Short link on this service.');
+      expect(await harness.linkStore.get("New00001")).toBeUndefined();
+    },
+  );
+});
