@@ -62,3 +62,4 @@ Risks accepted during `threat-model`, each with its ADR:
 
 - T7: a distributed flood can take Short links offline, because there is no fixed-fee edge protection and the replica cap holds the bill. See `docs/adr/0002-accept-flood-downtime-over-unbounded-cost.md`.
 - Storage keeps a public endpoint, reachable by identity only, instead of a private endpoint. See `docs/adr/0001-storage-public-endpoint-identity-only.md`.
+- SR4, amended: the anti-CSRF token is tied to the browser for at most 8 hours, not to the sign-in session, so it can outlive a sign-out in the same browser. See `docs/adr/0003-csrf-token-tied-to-browser-not-sign-in-session.md`.
