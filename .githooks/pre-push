@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the repo's own check before anything leaves this machine. Turn on once per clone:
+#   git config core.hooksPath .githooks
+exec npm run check

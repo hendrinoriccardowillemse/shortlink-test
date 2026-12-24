@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-GitHub Issues on this repo, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+GitHub Issues on this repo, through the `gh` CLI. See `docs/agents/issue-tracker.md`. A pull request for a chunk starts its body with `Closes #<chunk>` and names the proving tests under Evidence.
 
 ### Triage labels
 

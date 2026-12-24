@@ -11,6 +11,8 @@ npm install
 npm run typecheck
 npm test        # starts an in-memory Azurite and runs the app in-process against it
 npm run build   # compiles to dist/
+npm run check   # all three; the pre-push hook runs this
+git config core.hooksPath .githooks   # once per clone, to turn the hook on
 ```
 
 Configuration comes from the environment; see `.env.example`. None of it is secret: the app reaches Table Storage through its managed identity and holds no keys.

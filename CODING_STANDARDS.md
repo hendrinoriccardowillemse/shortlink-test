@@ -9,3 +9,11 @@ Anything read back from storage (Table rows, and later backups and restores) cro
 ## A deferred finding names where it is covered
 
 A review finding may be deferred to another issue only when that issue's acceptance criteria already cover it. Otherwise, fix it in the branch, or add it to the issue's acceptance criteria before deferring.
+
+## Browser-sent values are tested as a browser would send them
+
+A check on a header or cookie the browser sets (`Origin`, `Referer`, `Sec-Fetch-*`, cookies) is tested with the value a real browser would send given the page's own response headers (`Referrer-Policy`, cookie attributes), not a value the test picks. A browser on a `no-referrer` page sends `Origin: null` on a form post, so a test that writes `Origin` by hand can pass while every real request fails.
+
+## Every new route has failure tests for its inputs and calls
+
+Each external call a new route makes has a test where it fails (storage throwing, not only a conflict), and each request body it reads is tested sent without `Content-Length` (chunked) as well as with one.
