@@ -60,4 +60,5 @@ Public. The code and the whole Git history are readable by anyone, so a committe
 
 Risks accepted during `threat-model`, each with its ADR:
 
-- none yet
+- T7: a distributed flood can take Short links offline, because there is no fixed-fee edge protection and the replica cap holds the bill. See `docs/adr/0002-accept-flood-downtime-over-unbounded-cost.md`.
+- Storage keeps a public endpoint, reachable by identity only, instead of a private endpoint. See `docs/adr/0001-storage-public-endpoint-identity-only.md`.
