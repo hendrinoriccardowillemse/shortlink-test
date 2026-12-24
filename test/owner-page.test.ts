@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { StoredLink } from "../src/linkStore.ts";
 import {
   OWNER,
   seedDeletedShortLink,
@@ -326,20 +327,45 @@ describe("other methods on the Owner page", () => {
   });
 });
 
-describe("a Click total that isn't a number", () => {
-  it("is shown as encoded text", async () => {
+describe("a malformed row in storage", () => {
+  it("is left out, and the Owner still sees every other Short link", async () => {
     harness = await startHarness();
-    // A tampered row: a restored backup or a write that bypassed the app.
-    await harness.linkStore.insertIfAbsent({
-      shortCode: "Tamper01",
-      destination: "https://example.org/",
-      clickTotal: "<b>9</b>" as unknown as number,
-      createdAt: new Date("2026-01-01T00:00:00Z"),
-    });
+    await seedShortLink(harness, "Good0001", "https://example.org/kept");
+    // Tampered rows: a restored backup or a write that bypassed the app.
+    const tampered = [
+      { shortCode: "BadDate1", destination: "https://example.org/a", createdAt: "2026-01-01" },
+      { shortCode: "BadDest1", destination: 42 },
+      { shortCode: "BadTotal", destination: "https://example.org/c", clickTotal: "<b>9</b>" },
+      { shortCode: "not-a-short-code", destination: "https://example.org/d" },
+    ];
+    for (const row of tampered) {
+      await harness.linkStore.insertIfAbsent({
+        clickTotal: 0,
+        createdAt: new Date("2026-03-01T00:00:00Z"),
+        ...row,
+      } as unknown as StoredLink);
+    }
 
-    const page = await (await harness.request("/owner", { headers: signedInAsOwner() })).text();
+    const response = await harness.request("/owner", { headers: signedInAsOwner() });
+    const page = await response.text();
 
+    expect(response.status).toBe(200);
+    expect(page).toContain('data-short-code="Good0001"');
+    expect(page.match(/<tr data-short-code=/g)).toHaveLength(1);
     expect(page).not.toContain("<b>");
-    expect(page).toContain("<td>&lt;b&gt;9&lt;/b&gt;</td>");
+  });
+
+  it("is not followed", async () => {
+    harness = await startHarness();
+    await harness.linkStore.insertIfAbsent({
+      shortCode: "BadDest2",
+      destination: 42,
+      clickTotal: 0,
+      createdAt: new Date("2026-03-01T00:00:00Z"),
+    } as unknown as StoredLink);
+
+    const response = await harness.request("/BadDest2", { redirect: "manual" });
+
+    expect(response.status).toBe(404);
   });
 });

@@ -1,5 +1,6 @@
 import { RestError, type TableClient } from "@azure/data-tables";
 import type { LinkStore, StoredLink } from "./linkStore.ts";
+import { isShortCode } from "./shortCode.ts";
 
 // One entity per Short code: the Short code is the partition key, so a lookup is a single key read.
 const ROW_KEY = "";
@@ -15,7 +16,22 @@ interface LinkEntity {
 
 const statusOf = (error: unknown) => (error instanceof RestError ? error.statusCode : undefined);
 
-const toStoredLink = (entity: LinkEntity): StoredLink => ({
+const isValidDate = (value: unknown): value is Date => value instanceof Date && !Number.isNaN(value.getTime());
+
+// Storage is not trusted to hold what the app wrote (a restored backup, a write that bypassed the app):
+// a row of the wrong shape is treated as absent, so it can neither be followed nor break the Owner page.
+const isWellFormed = (entity: LinkEntity) =>
+  isShortCode(entity.partitionKey) &&
+  Number.isSafeInteger(entity.clickTotal) &&
+  entity.clickTotal >= 0 &&
+  isValidDate(entity.createdAt) &&
+  (entity.destination === undefined || typeof entity.destination === "string") &&
+  (entity.deletedAt === undefined || isValidDate(entity.deletedAt));
+
+const toStoredLink = (entity: LinkEntity): StoredLink | undefined =>
+  isWellFormed(entity) ? storedLinkOf(entity) : undefined;
+
+const storedLinkOf = (entity: LinkEntity): StoredLink => ({
   shortCode: entity.partitionKey,
   clickTotal: entity.clickTotal,
   createdAt: entity.createdAt,
@@ -64,7 +80,8 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
     async list() {
       const working: StoredLink[] = [];
       for await (const entity of table.listEntities<LinkEntity>()) {
-        if (entity.deletedAt === undefined && entity.destination !== undefined) working.push(toStoredLink(entity));
+        const link = toStoredLink(entity);
+      if (link && link.deletedAt === undefined && link.destination !== undefined) working.push(link);
       }
       return working.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },
@@ -73,7 +90,8 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
       // Read-modify-write guarded by the ETag, so concurrent Clicks never overwrite each other.
       for (let attempt = 1; attempt <= clickAttempts; attempt++) {
         const entity = await read(shortCode);
-        if (!entity || entity.destination === undefined || entity.deletedAt !== undefined) return false;
+        const link = entity && toStoredLink(entity);
+        if (!entity || !link || link.destination === undefined || link.deletedAt !== undefined) return false;
         try {
           await table.updateEntity(
             { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: entity.clickTotal + 1 },
