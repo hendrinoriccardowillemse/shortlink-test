@@ -1,0 +1,87 @@
+import { RestError, type TableClient } from "@azure/data-tables";
+import type { LinkStore, StoredLink } from "./linkStore.js";
+
+// One entity per Short code: the Short code is the partition key, so a lookup is a single key read.
+const ROW_KEY = "";
+
+interface LinkEntity {
+  partitionKey: string;
+  rowKey: string;
+  destination?: string;
+  clickTotal: number;
+  createdAt: Date;
+  deletedAt?: Date;
+}
+
+const statusOf = (error: unknown) => (error instanceof RestError ? error.statusCode : undefined);
+
+const toStoredLink = (entity: LinkEntity): StoredLink => ({
+  shortCode: entity.partitionKey,
+  clickTotal: entity.clickTotal,
+  createdAt: entity.createdAt,
+  ...(entity.destination !== undefined ? { destination: entity.destination } : {}),
+  ...(entity.deletedAt !== undefined ? { deletedAt: entity.deletedAt } : {}),
+});
+
+export interface TableLinkStoreOptions {
+  /** How many times one Click tries its ETag-guarded update before it is dropped. */
+  clickAttempts?: number;
+}
+
+export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: TableLinkStoreOptions = {}): LinkStore {
+  const read = async (shortCode: string) => {
+    try {
+      return await table.getEntity<LinkEntity>(shortCode, ROW_KEY);
+    } catch (error) {
+      if (statusOf(error) === 404) return undefined;
+      throw error;
+    }
+  };
+
+  return {
+    async insertIfAbsent(link) {
+      try {
+        await table.createEntity<LinkEntity>({
+          partitionKey: link.shortCode,
+          rowKey: ROW_KEY,
+          clickTotal: link.clickTotal,
+          createdAt: link.createdAt,
+          ...(link.destination !== undefined ? { destination: link.destination } : {}),
+          ...(link.deletedAt !== undefined ? { deletedAt: link.deletedAt } : {}),
+        });
+        return true;
+      } catch (error) {
+        if (statusOf(error) === 409) return false;
+        throw error;
+      }
+    },
+
+    async get(shortCode) {
+      const entity = await read(shortCode);
+      return entity && toStoredLink(entity);
+    },
+
+    async addClick(shortCode) {
+      // Read-modify-write guarded by the ETag, so concurrent Clicks never overwrite each other.
+      for (let attempt = 1; attempt <= clickAttempts; attempt++) {
+        const entity = await read(shortCode);
+        if (!entity || entity.destination === undefined) return false;
+        try {
+          await table.updateEntity(
+            { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: entity.clickTotal + 1 },
+            "Merge",
+            { etag: entity.etag },
+          );
+          return true;
+        } catch (error) {
+          if (statusOf(error) !== 412) throw error;
+        }
+      }
+      return false;
+    },
+
+    async ping() {
+      await table.listEntities({ queryOptions: { select: ["PartitionKey"] } }).byPage({ maxPageSize: 1 }).next();
+    },
+  };
+}
