@@ -5,7 +5,10 @@ import { createLinkService } from "./linkService.ts";
 import type { LinkStore } from "./linkStore.ts";
 import { errorFields, stdoutLog, type Log } from "./log.ts";
 import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
-import { renderOwnerPage } from "./ownerPage.ts";
+import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
+import { readForm, single } from "./form.ts";
+import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderOwnerPage } from "./ownerPage.ts";
+import { send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
 
 export interface AppDependencies {
@@ -19,23 +22,8 @@ export interface AppDependencies {
 }
 
 const OWNER_PAGE = "/owner";
+const OWNER_LINKS = "/owner/links";
 const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
-
-// On every response. No page here loads anything, so the policy allows nothing, and
-// any violation is reported to the report endpoint (SR3; the endpoint itself is #8).
-const CSP_REPORT_PATH = "/csp-report";
-const SECURITY_HEADERS: ReadonlyArray<[string, string]> = [
-  ["Strict-Transport-Security", "max-age=31536000; includeSubDomains"],
-  ["X-Content-Type-Options", "nosniff"],
-  ["Referrer-Policy", "no-referrer"],
-  [
-    "Content-Security-Policy",
-    `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; report-uri ${CSP_REPORT_PATH}; report-to csp`,
-  ],
-  ["Reporting-Endpoints", `csp="${CSP_REPORT_PATH}"`],
-];
-
-const CLIENT_ERROR_HEADERS = SECURITY_HEADERS.map(([name, value]) => `${name}: ${value}\r\n`).join("");
 
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
 const NOT_FOUND_PAGE = `<!DOCTYPE html>
@@ -45,23 +33,21 @@ const NOT_FOUND_PAGE = `<!DOCTYPE html>
 </html>
 `;
 
-const sendNotFound = (response: ServerResponse) => {
-  response.writeHead(404, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-  response.end(NOT_FOUND_PAGE);
-};
-
+const HTML = "text/html; charset=utf-8";
 const TEXT = "text/plain; charset=utf-8";
+const SCRIPT = "text/javascript; charset=utf-8";
+
+const sendNotFound = (response: ServerResponse) => send(response, 404, { "Content-Type": HTML }, NOT_FOUND_PAGE);
 
 const isGetOrHead = (request: IncomingMessage) => request.method === "GET" || request.method === "HEAD";
 
-const sendMethodNotAllowed = (response: ServerResponse) => {
-  response.writeHead(405, { Allow: "GET, HEAD", "Content-Type": TEXT, "Cache-Control": "no-store" });
-  response.end("Method not allowed.\n");
-};
+const sendMethodNotAllowed = (response: ServerResponse, allow = "GET, HEAD") =>
+  send(response, 405, { Allow: allow, "Content-Type": TEXT }, "Method not allowed.\n");
 
 export function createApp({ linkStore, clock, generateShortCode, owner, publicHost, log = stdoutLog }: AppDependencies) {
-  const links = createLinkService({ linkStore, clock, generateShortCode, log });
+  const links = createLinkService({ linkStore, clock, generateShortCode, publicHost, log });
   const audit = createAudit(log, clock);
+  const ownOrigin = `https://${publicHost}`;
 
   const health = async (response: ServerResponse) => {
     let healthy = true;
@@ -71,36 +57,87 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
       healthy = false;
       log("health_check_failed", errorFields(error));
     }
-    response.writeHead(healthy ? 200 : 503, { "Content-Type": TEXT, "Cache-Control": "no-store" });
-    response.end(healthy ? "ok\n" : "unavailable\n");
+    send(response, healthy ? 200 : 503, { "Content-Type": TEXT }, healthy ? "ok\n" : "unavailable\n");
   };
 
   // Every route under the Owner page passes the Owner gate first.
-  const ownerPage = async (path: string, request: IncomingMessage, response: ServerResponse) => {
+  const ownerPage = async (path: string, query: string, request: IncomingMessage, response: ServerResponse) => {
     const decision = checkOwner(request.headers, owner);
-    if (decision === "not_signed_in") {
-      response.writeHead(302, { Location: SIGN_IN, "Cache-Control": "no-store" });
-      response.end();
-      return;
-    }
+    if (decision === "not_signed_in") return send(response, 302, { Location: SIGN_IN });
     if (decision === "refused") {
       audit({ action: "owner_page_refused", actor: "refused", outcome: "refused" });
-      response.writeHead(403, { "Content-Type": TEXT, "Cache-Control": "no-store" });
-      response.end("Forbidden.\n");
-      return;
+      return send(response, 403, { "Content-Type": TEXT }, "Forbidden.\n");
     }
+    if (path === OWNER_LINKS) {
+      return request.method === "POST" ? createShortLink(request, response) : sendMethodNotAllowed(response, "POST");
+    }
+    if (path !== OWNER_PAGE && path !== COPY_SCRIPT_PATH) return sendNotFound(response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
-    if (path !== OWNER_PAGE) return sendNotFound(response);
-    const page = renderOwnerPage(await links.list(), publicHost);
-    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    response.end(page);
+    if (path === COPY_SCRIPT_PATH) return send(response, 200, { "Content-Type": SCRIPT }, COPY_SCRIPT);
+    await showOwnerPage(request, response, query);
+  };
+
+  const showOwnerPage = async (request: IncomingMessage, response: ServerResponse, query: string) => {
+    const existingToken = tokenFrom(request.headers.cookie);
+    const csrfToken = existingToken ?? newToken();
+    const shortLinks = await links.list();
+    // Only a Short code that is on the list is shown as just created; anything else in the query is ignored.
+    const created = single(new URLSearchParams(query), "created");
+    const page = renderOwnerPage({
+      shortLinks,
+      publicHost,
+      csrfToken,
+      ...(created !== undefined && shortLinks.some((link) => link.shortCode === created) ? { created } : {}),
+    });
+    const cookie = existingToken === undefined ? { "Set-Cookie": cookieFor(csrfToken) } : {};
+    sendOwnerPage(response, 200, { "Content-Type": HTML, ...cookie }, page);
+  };
+
+  /** The Owner page again, with the reason a create didn't work and the Destination to fix or retry. */
+  const showProblem = async (
+    response: ServerResponse,
+    status: number,
+    csrfToken: string,
+    reason: string,
+    destination: string,
+  ) => {
+    const page = renderOwnerPage({ shortLinks: await links.list(), publicHost, csrfToken, problem: { reason, destination } });
+    sendOwnerPage(response, status, { "Content-Type": HTML }, page);
+  };
+
+  // A state-changing request must come from the Owner page itself (SR4): its Origin is this
+  // service's own, checked before the body is read, and its form carries the cookie's token.
+  const refuseForgedRequest = (response: ServerResponse) => {
+    audit({ action: "owner_request_forged", actor: "Owner", outcome: "refused" });
+    send(response, 403, { "Content-Type": TEXT }, "Forbidden.\n");
+  };
+
+  const createShortLink = async (request: IncomingMessage, response: ServerResponse) => {
+    if (request.headers.origin !== ownOrigin) return refuseForgedRequest(response);
+    const read = await readForm(request);
+    if ("problem" in read) {
+      return read.problem === "too_large"
+        ? send(response, 413, { "Content-Type": TEXT, Connection: "close" }, "Too large.\n")
+        : send(response, 415, { "Content-Type": TEXT }, "Send the Owner page's form.\n");
+    }
+    const csrfToken = single(read.form, "csrf");
+    if (!tokenMatches(request.headers.cookie, csrfToken)) return refuseForgedRequest(response);
+    const destination = single(read.form, "destination") ?? "";
+    const result = await links.create(destination);
+    if ("rejected" in result) return showProblem(response, 422, csrfToken!, result.rejected, destination);
+    if ("failed" in result) {
+      audit({ action: "short_link_created", actor: "Owner", outcome: "failed" });
+      return showProblem(response, 503, csrfToken!, result.failed, destination);
+    }
+    audit({ action: "short_link_created", actor: "Owner", outcome: "succeeded", shortCode: result.created.shortCode });
+    send(response, 303, { Location: `${OWNER_PAGE}?created=${result.created.shortCode}` });
   };
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
-    // Only the path is used; never parse it as a URL, so `//host/...` can't be read as a host.
-    const path = (request.url ?? "/").split("?", 1)[0]!;
+    // Only the path is used as a path; never parse it as a URL, so `//host/...` can't be read as a host.
+    const [path = "/", query = ""] = (request.url ?? "/").split(/\?(.*)/s, 2);
     // The Owner gate comes before anything else under its prefix, every method included.
-    if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, request, response);
+    if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, query, request, response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === "/health") return health(response);
     const shortCode = path.slice(1);
@@ -110,35 +147,28 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
       : request.method === "GET"
         ? await links.follow(shortCode)
         : await links.destinationOf(shortCode);
-    if (destination !== undefined) {
-      response.writeHead(302, { Location: destination, "Cache-Control": "no-store" });
-      response.end();
-      return;
-    }
+    if (destination !== undefined) return send(response, 302, { Location: destination });
     sendNotFound(response);
   };
 
   const server = createServer((request, response) => {
-    for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
     handle(request, response).catch((error: unknown) => {
       log("request_failed", errorFields(error));
-      if (!response.headersSent) response.writeHead(500, { "Content-Type": TEXT, "Cache-Control": "no-store" });
-      response.end("Something went wrong.\n");
+      if (response.headersSent) response.end();
+      else send(response, 500, { "Content-Type": TEXT }, "Something went wrong.\n");
     });
   });
 
   // An Expect header other than 100-continue never reaches the handler either.
-  server.on("checkExpectation", (_request, response) => {
-    for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
-    response.writeHead(417, { "Content-Type": TEXT, Connection: "close" });
-    response.end("Expectation failed.\n");
-  });
+  server.on("checkExpectation", (_request, response) =>
+    send(response, 417, { "Content-Type": TEXT, Connection: "close" }, "Expectation failed.\n"),
+  );
 
   // Requests Node can't parse never reach the handler; answer them with the same headers.
   server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
     if (!socket.writable) return socket.destroy();
     const status = error.code === "HPE_HEADER_OVERFLOW" ? "431 Request Header Fields Too Large" : "400 Bad Request";
-    socket.end(`HTTP/1.1 ${status}\r\n${CLIENT_ERROR_HEADERS}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+    sendClientError(socket, status);
   });
 
   return server;

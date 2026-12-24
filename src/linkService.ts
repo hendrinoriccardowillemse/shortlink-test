@@ -1,5 +1,6 @@
-// The domain core. Create, list and delete join follow in later chunks.
+// The domain core. Delete joins create, list and follow in a later chunk.
 import type { Clock } from "./clock.ts";
+import { checkDestination } from "./destination.ts";
 import type { LinkStore, StoredLink } from "./linkStore.ts";
 import { errorFields, type Log } from "./log.ts";
 
@@ -7,10 +8,23 @@ export interface LinkServiceDependencies {
   linkStore: LinkStore;
   clock: Clock;
   generateShortCode: () => string;
+  /** The service's public host, which a Destination may not be on. */
+  publicHost: string;
   log: Log;
 }
 
+/** Created; rejected, with the reason to show; or failed, with the error to show. */
+export type CreateResult = { created: StoredLink } | { rejected: string } | { failed: string };
+
+// 62⁸ codes make even one collision vanishingly rare, so a few in a row means something is wrong.
+const CREATE_ATTEMPTS = 5;
+
 export interface LinkService {
+  /**
+   * A new Short link to the Destination, under a Short code that has never been used;
+   * or, if the Destination can't be shortened, the reason to show the Owner.
+   */
+  create(destination: string): Promise<CreateResult>;
   /** The Destination of a Short link that works, after adding a Click; undefined if it doesn't work. */
   follow(shortCode: string): Promise<string | undefined>;
   /** The Destination of a Short link that works, without adding a Click. */
@@ -45,7 +59,7 @@ const waitAtMost = (promise: Promise<void>, ms: number) =>
     });
   });
 
-export function createLinkService({ linkStore, log }: LinkServiceDependencies): LinkService {
+export function createLinkService({ linkStore, clock, generateShortCode, publicHost, log }: LinkServiceDependencies): LinkService {
   const destinationOf = async (shortCode: string) => workingDestination(await linkStore.get(shortCode));
 
   // A Click that can't be counted is dropped: the Visitor is sent on regardless.
@@ -58,6 +72,17 @@ export function createLinkService({ linkStore, log }: LinkServiceDependencies): 
   };
 
   return {
+    async create(input) {
+      const check = checkDestination(input, publicHost);
+      if ("reason" in check) return { rejected: check.reason };
+      // A Short code already taken, deleted ones included, is never given out again: draw another.
+      for (let attempt = 1; attempt <= CREATE_ATTEMPTS; attempt++) {
+        const link: StoredLink = { shortCode: generateShortCode(), destination: check.destination, clickTotal: 0, createdAt: clock() };
+        if (await linkStore.insertIfAbsent(link)) return { created: link };
+        log("short_code_taken", { attempt });
+      }
+      return { failed: "No free Short code was found. Try again." };
+    },
     destinationOf,
     list: () => linkStore.list(),
     async follow(shortCode) {

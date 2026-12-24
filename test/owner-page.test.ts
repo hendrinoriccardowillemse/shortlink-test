@@ -186,7 +186,8 @@ describe("Destinations on the Owner page", () => {
 
     const page = await (await harness.request("/owner", { headers: signedInAsOwner() })).text();
 
-    expect(page).not.toMatch(/<script/i);
+    // The only script element is the page's own copy button script.
+    expect(page.match(/<script[^>]*>/gi)).toEqual(['<script src="/owner/copy.js">']);
     expect(page).toContain(
       '<a href="https://x.example/?q=&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;" rel="noreferrer noopener">' +
         "https://x.example/?q=&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</a>",
