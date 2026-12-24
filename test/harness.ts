@@ -9,15 +9,52 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
 import { inject } from "vitest";
-import { createApp } from "../src/app.js";
-import type { Clock } from "../src/clock.js";
-import { createTableLinkStore } from "../src/tableLinkStore.js";
-import type { LinkStore } from "../src/linkStore.js";
+import { createApp } from "../src/app.ts";
+import type { Clock } from "../src/clock.ts";
+import { createTableLinkStore } from "../src/tableLinkStore.ts";
+import type { LinkStore } from "../src/linkStore.ts";
 
 // Azurite's built-in development account. This key is published in Azurite's own
 // documentation and works only against the local emulator: it is not a secret.
 const AZURITE_ACCOUNT = "devstoreaccount1";
 const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+
+/** Made-up IDs for the Owner in tests; the real ones are configuration and never committed. */
+export const OWNER = {
+  objectId: "11111111-1111-4111-8111-111111111111",
+  tenantId: "22222222-2222-4222-8222-222222222222",
+} as const;
+export const PUBLIC_HOST = "s.example.test";
+
+const OBJECT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+const TENANT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/tenantid";
+
+/**
+ * The client-principal headers the platform's built-in sign-in puts on a request,
+ * for a principal with these IDs. Tests set them the way the platform would.
+ */
+export function signedInAs(
+  { objectId, tenantId, name = "Someone" }: { objectId: string; tenantId: string; name?: string },
+): Record<string, string> {
+  const principal = {
+    auth_typ: "aad",
+    name_typ: "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+    role_typ: "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
+    claims: [
+      { typ: OBJECT_ID_CLAIM, val: objectId },
+      { typ: TENANT_ID_CLAIM, val: tenantId },
+      { typ: "name", val: name },
+    ],
+  };
+  return {
+    "X-MS-CLIENT-PRINCIPAL": Buffer.from(JSON.stringify(principal)).toString("base64"),
+    "X-MS-CLIENT-PRINCIPAL-ID": objectId,
+    "X-MS-CLIENT-PRINCIPAL-NAME": name,
+    "X-MS-CLIENT-PRINCIPAL-IDP": "aad",
+  };
+}
+
+export const signedInAsOwner = () => signedInAs({ ...OWNER, name: "The Owner" });
 
 export type StorageFaults = TableServiceClientOptions["additionalPolicies"];
 
@@ -60,6 +97,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     linkStore,
     clock: options.clock ?? (() => new Date("2026-01-01T00:00:00Z")),
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
+    owner: OWNER,
+    publicHost: PUBLIC_HOST,
     log: (event, fields = {}) => logs.push(JSON.stringify({ event, ...fields })),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -78,13 +117,13 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   };
 }
 
-export async function seedShortLink(harness: Harness, shortCode: string, destination: string) {
-  const inserted = await harness.linkStore.insertIfAbsent({
-    shortCode,
-    destination,
-    clickTotal: 0,
-    createdAt: new Date("2026-01-01T00:00:00Z"),
-  });
+export async function seedShortLink(
+  harness: Harness,
+  shortCode: string,
+  destination: string,
+  { createdAt = new Date("2026-01-01T00:00:00Z"), clickTotal = 0 }: { createdAt?: Date; clickTotal?: number } = {},
+) {
+  const inserted = await harness.linkStore.insertIfAbsent({ shortCode, destination, clickTotal, createdAt });
   if (!inserted) throw new Error(`Short code ${shortCode} already seeded`);
 }
 
@@ -150,4 +189,14 @@ export function slowClickUpdates(ms: number): StorageFaults {
       },
     },
   ];
+}
+
+/** Seeds a deleted Short link: a marker with no Destination, as delete leaves it. */
+export async function seedDeletedShortLink(harness: Harness, shortCode: string) {
+  await harness.linkStore.insertIfAbsent({
+    shortCode,
+    clickTotal: 2,
+    createdAt: new Date("2026-02-01T00:00:00Z"),
+    deletedAt: new Date("2026-02-02T00:00:00Z"),
+  });
 }

@@ -1,23 +1,38 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { Clock } from "./clock.js";
-import { createLinkService } from "./linkService.js";
-import type { LinkStore } from "./linkStore.js";
-import { errorFields, stdoutLog, type Log } from "./log.js";
-import { isShortCode } from "./shortCode.js";
+import { createAudit } from "./audit.ts";
+import type { Clock } from "./clock.ts";
+import { createLinkService } from "./linkService.ts";
+import type { LinkStore } from "./linkStore.ts";
+import { errorFields, stdoutLog, type Log } from "./log.ts";
+import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
+import { renderOwnerPage } from "./ownerPage.ts";
+import { isShortCode } from "./shortCode.ts";
 
 export interface AppDependencies {
   linkStore: LinkStore;
   clock: Clock;
   generateShortCode: () => string;
+  owner: OwnerIdentity;
+  /** The service's public host, which Short links are built on. */
+  publicHost: string;
   log?: Log;
 }
 
-// On every response. No page here loads anything, so the policy allows nothing.
+const OWNER_PAGE = "/owner";
+const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
+
+// On every response. No page here loads anything, so the policy allows nothing, and
+// any violation is reported to the report endpoint (SR3; the endpoint itself is #8).
+const CSP_REPORT_PATH = "/csp-report";
 const SECURITY_HEADERS: ReadonlyArray<[string, string]> = [
   ["Strict-Transport-Security", "max-age=31536000; includeSubDomains"],
   ["X-Content-Type-Options", "nosniff"],
   ["Referrer-Policy", "no-referrer"],
-  ["Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"],
+  [
+    "Content-Security-Policy",
+    `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; report-uri ${CSP_REPORT_PATH}; report-to csp`,
+  ],
+  ["Reporting-Endpoints", `csp="${CSP_REPORT_PATH}"`],
 ];
 
 const CLIENT_ERROR_HEADERS = SECURITY_HEADERS.map(([name, value]) => `${name}: ${value}\r\n`).join("");
@@ -37,8 +52,16 @@ const sendNotFound = (response: ServerResponse) => {
 
 const TEXT = "text/plain; charset=utf-8";
 
-export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog }: AppDependencies) {
+const isGetOrHead = (request: IncomingMessage) => request.method === "GET" || request.method === "HEAD";
+
+const sendMethodNotAllowed = (response: ServerResponse) => {
+  response.writeHead(405, { Allow: "GET, HEAD", "Content-Type": TEXT, "Cache-Control": "no-store" });
+  response.end("Method not allowed.\n");
+};
+
+export function createApp({ linkStore, clock, generateShortCode, owner, publicHost, log = stdoutLog }: AppDependencies) {
   const links = createLinkService({ linkStore, clock, generateShortCode, log });
+  const audit = createAudit(log, clock);
 
   const health = async (response: ServerResponse) => {
     let healthy = true;
@@ -52,14 +75,33 @@ export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog
     response.end(healthy ? "ok\n" : "unavailable\n");
   };
 
+  // Every route under the Owner page passes the Owner gate first.
+  const ownerPage = async (path: string, request: IncomingMessage, response: ServerResponse) => {
+    const decision = checkOwner(request.headers, owner);
+    if (decision === "not_signed_in") {
+      response.writeHead(302, { Location: SIGN_IN, "Cache-Control": "no-store" });
+      response.end();
+      return;
+    }
+    if (decision === "refused") {
+      audit({ action: "owner_page_refused", actor: "refused", outcome: "refused" });
+      response.writeHead(403, { "Content-Type": TEXT, "Cache-Control": "no-store" });
+      response.end("Forbidden.\n");
+      return;
+    }
+    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
+    if (path !== OWNER_PAGE) return sendNotFound(response);
+    const page = renderOwnerPage(await links.list(), publicHost);
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    response.end(page);
+  };
+
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     // Only the path is used; never parse it as a URL, so `//host/...` can't be read as a host.
     const path = (request.url ?? "/").split("?", 1)[0]!;
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      response.writeHead(405, { Allow: "GET, HEAD", "Content-Type": TEXT });
-      response.end("Method not allowed.\n");
-      return;
-    }
+    // The Owner gate comes before anything else under its prefix, every method included.
+    if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, request, response);
+    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === "/health") return health(response);
     const shortCode = path.slice(1);
     // Only a GET sends a Visitor on, so only a GET is a Click; HEAD is a preview.
@@ -80,7 +122,7 @@ export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog
     for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
     handle(request, response).catch((error: unknown) => {
       log("request_failed", errorFields(error));
-      if (!response.headersSent) response.writeHead(500, { "Content-Type": TEXT });
+      if (!response.headersSent) response.writeHead(500, { "Content-Type": TEXT, "Cache-Control": "no-store" });
       response.end("Something went wrong.\n");
     });
   });
