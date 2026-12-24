@@ -1,0 +1,64 @@
+# Security profile
+
+How the DevSecOps skills treat this repo. Read by `threat-model`, `secure-design`, `security-check`, `setup-pipeline`, `infra-as-code`, `release`, `observability` and `incident`.
+
+## Data classification
+
+| Data | Example fields | Class | Why |
+| --- | --- | --- | --- |
+| Short link | short code | Public | Made to be shared |
+| Destination | long URL | Confidential | A pasted URL can carry a name, an email or a secret token in its query string; a bulk leak exposes every creator's links |
+| Click total | count per link | Internal | An aggregate; identifies no one |
+| Creator account (only if accounts are added) | email, sign-in identifiers | Confidential | Personal information under POPIA |
+| Request logs | client IP address, user agent | Confidential | An IP address is personal information under POPIA |
+
+Clicks are counted, not recorded: no per-click IP address, user agent or referrer is stored.
+
+**Highest class held:** Confidential
+
+**ASVS target:** Level 2
+
+Accounts are undecided until `/ask-for-context`. The table already covers them, so the target does not move if they are added.
+
+## Retention
+
+| What | Kept for | Then |
+| --- | --- | --- |
+| Link (long URL, short code, click total) | until its creator deletes it | removed within 30 days |
+| Creator account (if accounts are added) | until the account is closed, plus 30 days | deleted |
+| Ordinary logs | 30 days | deleted |
+| Audit log | 1 year | deleted |
+
+Without accounts, no one can prove a link is theirs to delete it, so links would need an expiry instead. Decide this in `/ask-for-context`.
+
+## Telemetry
+
+- None third-party. Azure Monitor and Application Insights run in this subscription and region. Application Insights keeps its default of not storing client IP addresses.
+
+## Compliance regimes
+
+- POPIA (South Africa)
+
+This list is an engineering checklist, not legal advice. Confirm obligations with a qualified person before relying on it.
+
+## Repository visibility
+
+Public. The code and the whole Git history are readable by anyone, so a committed secret counts as leaked the moment it is pushed: rotate it; deleting the commit does not undo the leak. Issues, pull requests and commit messages are public too: no secrets, real personal data or details of an unfixed vulnerability in them; track a vulnerability in a draft GitHub security advisory instead.
+
+## Security rules
+
+`security-check` treats a breach of any rule below as a hard violation.
+
+- Secrets never appear in code, commits, logs or error messages. They live in `.env` locally (gitignored) and in Azure Key Vault in deployed environments.
+- Every input from outside a trust boundary is validated against a schema before use, with a size limit.
+- Queries and commands are built with parameterised APIs, never by joining strings with input.
+- Every request that reads or changes a person's data checks that the caller may act on that specific record.
+- Collect only the fields the spec asks for. A new personal-data field needs a spec line that justifies it.
+- No personal data in logs, traces, analytics events, URLs or error messages.
+
+## Accepted risks
+
+Risks accepted during `threat-model`, each with its ADR:
+
+- T7: a distributed flood can take Short links offline, because there is no fixed-fee edge protection and the replica cap holds the bill. See `docs/adr/0002-accept-flood-downtime-over-unbounded-cost.md`.
+- Storage keeps a public endpoint, reachable by identity only, instead of a private endpoint. See `docs/adr/0001-storage-public-endpoint-identity-only.md`.
