@@ -36,22 +36,36 @@ describe("security headers", () => {
   });
 });
 
-describe("security headers on a request too malformed to parse", () => {
-  it("are on the 400 response", async () => {
+// For requests fetch() refuses to send.
+const sendRaw = (request: string) =>
+  new Promise<string>((resolve, reject) => {
     const { hostname, port } = new URL(harness.baseUrl);
-    const raw = await new Promise<string>((resolve, reject) => {
-      const socket = connect(Number(port), hostname, () => socket.write("NOT HTTP AT ALL\r\n\r\n"));
-      let data = "";
-      socket.on("data", (chunk) => (data += chunk.toString()));
-      socket.on("end", () => resolve(data));
-      socket.on("error", reject);
-    });
-    const head = raw.toLowerCase();
+    const socket = connect(Number(port), hostname, () => socket.write(request));
+    let data = "";
+    socket.on("data", (chunk) => (data += chunk.toString()));
+    socket.on("end", () => resolve(data.toLowerCase()));
+    socket.on("error", reject);
+  });
+
+const expectSecurityHeaders = (head: string) => {
+  expect(head).toContain("strict-transport-security: max-age=31536000; includesubdomains");
+  expect(head).toContain("x-content-type-options: nosniff");
+  expect(head).toContain("referrer-policy: no-referrer");
+  expect(head).toContain("frame-ancestors 'none'");
+};
+
+describe("security headers on responses Node writes itself", () => {
+  it("are on the 417 for an Expect header Node won't honour", async () => {
+    const head = await sendRaw("GET /aB3x9Kq2 HTTP/1.1\r\nHost: x\r\nExpect: foo\r\nConnection: close\r\n\r\n");
+
+    expect(head).toMatch(/^http\/1\.1 417 /);
+    expectSecurityHeaders(head);
+  });
+
+  it("are on the 400 for a request too malformed to parse", async () => {
+    const head = await sendRaw("NOT HTTP AT ALL\r\n\r\n");
 
     expect(head).toMatch(/^http\/1\.1 400 /);
-    expect(head).toContain("strict-transport-security: max-age=31536000; includesubdomains");
-    expect(head).toContain("x-content-type-options: nosniff");
-    expect(head).toContain("referrer-policy: no-referrer");
-    expect(head).toContain("frame-ancestors 'none'");
+    expectSecurityHeaders(head);
   });
 });

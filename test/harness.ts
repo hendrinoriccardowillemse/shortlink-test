@@ -135,3 +135,19 @@ export function clickUpdatesBroken(): StorageFaults {
     },
   ];
 }
+
+/** Every Click update takes `ms` milliseconds to reach storage, as when storage is throttling. */
+export function slowClickUpdates(ms: number): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "slowClickUpdates",
+        sendRequest: async (request, next) => {
+          if (isClickUpdate(request.method)) await new Promise((resolve) => setTimeout(resolve, ms));
+          return next(request);
+        },
+      },
+    },
+  ];
+}

@@ -85,6 +85,13 @@ export function createApp({ linkStore, clock, generateShortCode, log = stdoutLog
     });
   });
 
+  // An Expect header other than 100-continue never reaches the handler either.
+  server.on("checkExpectation", (_request, response) => {
+    for (const [name, value] of SECURITY_HEADERS) response.setHeader(name, value);
+    response.writeHead(417, { "Content-Type": TEXT, Connection: "close" });
+    response.end("Expectation failed.\n");
+  });
+
   // Requests Node can't parse never reach the handler; answer them with the same headers.
   server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
     if (!socket.writable) return socket.destroy();

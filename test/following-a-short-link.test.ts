@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clickTotalOf, clickUpdatesBroken, lostRaces, seedShortLink, startHarness, type Harness } from "./harness.js";
+import { clickTotalOf, clickUpdatesBroken, lostRaces, slowClickUpdates, seedShortLink, startHarness, type Harness } from "./harness.js";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -17,6 +17,22 @@ describe("a Visitor follows a Short link", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/a/long/path?q=1");
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("the Location a Visitor is sent to", () => {
+  it.each([
+    ["non-ASCII characters, percent-encoded", "https://example.org/文書?q=é", "https://example.org/%E6%96%87%E6%9B%B8?q=%C3%A9"],
+    ["a scheme with no slashes, made absolute", "http:example.org", "http://example.org/"],
+  ])("is the Destination with %s", async (_, destination, location) => {
+    harness = await startHarness();
+    await seedShortLink(harness, "aB3x9Kq2", destination);
+
+    const response = await harness.request("/aB3x9Kq2");
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(location);
+    expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(1);
   });
 });
 
@@ -85,6 +101,17 @@ describe("a Click that can't be counted", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.org/secret-token");
     expect(await clickTotalOf(harness, "aB3x9Kq2")).toBe(0);
+  });
+
+  it("doesn't hold up the Visitor while storage is slow to count it", async () => {
+    harness = await startHarness({ storageFaults: slowClickUpdates(3_000) });
+    await seedShortLink(harness, "aB3x9Kq2", "https://example.org/");
+
+    const started = performance.now();
+    const response = await harness.request("/aB3x9Kq2");
+
+    expect(response.status).toBe(302);
+    expect(performance.now() - started).toBeLessThan(1_500);
   });
 
   it("leaves no Destination or storage credential in the logs when it is dropped", async () => {
