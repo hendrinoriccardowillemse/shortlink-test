@@ -45,7 +45,7 @@ const singleValue = (claims: Claim[], types: string[]) => {
   return values.size === 1 ? [...values][0] : undefined;
 };
 
-/** Decides whether a request comes from the Owner. Fails closed: anything unexpected is refused. */
+/** Decides whether a request comes from the Owner. IDs are compared ignoring letter case. Fails closed: anything unexpected is refused. */
 export function checkOwner(headers: IncomingHttpHeaders, owner: OwnerIdentity): GateDecision {
   const header = headers[PRINCIPAL_HEADER];
   if (header === undefined) return "not_signed_in";

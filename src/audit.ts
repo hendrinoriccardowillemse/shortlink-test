@@ -10,7 +10,7 @@ export type AuditAction = "owner_page_refused";
 export interface AuditEvent {
   action: AuditAction;
   actor: "Owner" | "refused";
-  outcome: string;
+  outcome: "refused";
   shortCode?: string;
 }
 

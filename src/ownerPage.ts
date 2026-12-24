@@ -5,23 +5,23 @@ import type { StoredLink } from "./linkStore.ts";
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 /** Encodes text for HTML element content and for quoted attribute values alike. */
-export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
 
 const isWebUrl = (text: string) => {
   const protocol = URL.parse(text)?.protocol;
   return protocol === "https:" || protocol === "http:";
 };
 
-const link = (href: string, extra = "") => `<a href="${escapeHtml(href)}"${extra}>${escapeHtml(href)}</a>`;
+const anchor = (href: string, extra = "") => `<a href="${escapeHtml(href)}"${extra}>${escapeHtml(href)}</a>`;
 
 const row = (shortLink: StoredLink, publicHost: string) => {
   const url = `https://${publicHost}/${shortLink.shortCode}`;
   const destination = shortLink.destination ?? "";
   // Only an http or https Destination becomes a link, so nothing else can run from an href.
-  const destinationCell = isWebUrl(destination) ? link(destination, ' rel="noreferrer noopener"') : escapeHtml(destination);
+  const destinationCell = isWebUrl(destination) ? anchor(destination, ' rel="noreferrer noopener"') : escapeHtml(destination);
   const created = shortLink.createdAt.toISOString();
   return `<tr data-short-code="${escapeHtml(shortLink.shortCode)}">
-<td>${link(url)}</td>
+<td>${anchor(url)}</td>
 <td>${destinationCell}</td>
 <td><time datetime="${created}">${created.slice(0, 10)}</time></td>
 <td>${shortLink.clickTotal}</td>

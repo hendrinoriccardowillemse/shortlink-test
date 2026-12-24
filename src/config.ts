@@ -1,4 +1,6 @@
 // All configuration comes from the environment, and none of it is secret.
+import type { OwnerIdentity } from "./ownerGate.ts";
+
 export interface Config {
   port: number;
   tableEndpoint: string;
@@ -6,7 +8,7 @@ export interface Config {
   /** Client ID of the user-assigned managed identity the app reaches storage with. */
   managedIdentityClientId: string;
   /** The Owner's object ID and tenant ID: the only principal the Owner gate lets in. */
-  owner: { objectId: string; tenantId: string };
+  owner: OwnerIdentity;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
 }
@@ -40,7 +42,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   if (tableEndpoint && !URL.canParse(tableEndpoint)) problems.push("STORAGE_TABLE_ENDPOINT is not a URL");
   else if (tableEndpoint && new URL(tableEndpoint).protocol !== "https:") problems.push("STORAGE_TABLE_ENDPOINT must use https");
   if (tableName && !TABLE_NAME.test(tableName)) problems.push("LINKS_TABLE_NAME is not a valid table name");
-  if (!Number.isInteger(port) || port < 0 || port > 65535) problems.push("PORT is not a port number");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) problems.push("PORT is not a port number");
 
   if (problems.length > 0) throw new Error(`Invalid configuration: ${problems.join("; ")}`);
   return {
@@ -48,7 +50,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     tableEndpoint,
     tableName,
     managedIdentityClientId,
-    owner: { objectId: ownerObjectId.toLowerCase(), tenantId: ownerTenantId.toLowerCase() },
+    owner: { objectId: ownerObjectId, tenantId: ownerTenantId },
     publicHost: publicHost.toLowerCase(),
   };
 }

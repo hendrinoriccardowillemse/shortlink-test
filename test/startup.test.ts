@@ -1,18 +1,20 @@
 // The app's process entry point: what happens when it starts with a setting missing.
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { OWNER, PUBLIC_HOST } from "./harness.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 const COMPLETE_SETTINGS = {
-  PORT: "0",
+  PORT: "8080",
   STORAGE_TABLE_ENDPOINT: "https://devstoreaccount1.table.core.windows.net",
   LINKS_TABLE_NAME: "links",
   AZURE_CLIENT_ID: "33333333-3333-4333-8333-333333333333",
-  OWNER_OBJECT_ID: "11111111-1111-4111-8111-111111111111",
-  OWNER_TENANT_ID: "22222222-2222-4222-8222-222222222222",
-  PUBLIC_HOST: "s.example.test",
+  OWNER_OBJECT_ID: OWNER.objectId,
+  OWNER_TENANT_ID: OWNER.tenantId,
+  PUBLIC_HOST,
 };
 
 /** Starts the app with these settings and no others of ours, and waits for it to exit, or to listen. */
@@ -38,9 +40,18 @@ const startWith = (settings: Record<string, string>) =>
     });
   });
 
+const freePort = () =>
+  new Promise<string>((resolve, reject) => {
+    const server = createServer().once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address ? resolve(String(address.port)) : reject(new Error("no port"))));
+    });
+  });
+
 describe("starting the app", () => {
   it("listens when every setting is there", async () => {
-    const { output } = await startWith(COMPLETE_SETTINGS);
+    const { output } = await startWith({ ...COMPLETE_SETTINGS, PORT: await freePort() });
 
     expect(output).toContain('"listening"');
   });
