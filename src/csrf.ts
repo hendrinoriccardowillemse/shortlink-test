@@ -1,7 +1,7 @@
 // The anti-CSRF token (SR4): a random value in a `__Host-` cookie that the Owner page also
 // puts in its form. Another site can neither read the cookie nor set one for this host, so it
-// can't make a request that carries the same value in both. The cookie has no expiry, so it
-// ends with the browser session, and it is replaced whenever it is missing or malformed.
+// can't make a request that carries the same value in both. It is replaced whenever it is
+// missing, expired or malformed. It is tied to the browser, not to the platform's sign-in session.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 const COOKIE = "__Host-csrf";
@@ -22,7 +22,11 @@ export const tokenFrom = (cookieHeader: string | undefined): string | undefined 
 
 export const newToken = () => randomBytes(32).toString("base64url");
 
-export const cookieFor = (token: string) => `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict`;
+// No longer than the platform's 8-hour sign-in session (SR7).
+const MAX_AGE_SECONDS = 8 * 60 * 60;
+
+export const cookieFor = (token: string) =>
+  `${COOKIE}=${token}; Path=/; Max-Age=${MAX_AGE_SECONDS}; Secure; HttpOnly; SameSite=Strict`;
 
 /** Whether the form's token is the one in the request's cookie. */
 export const tokenMatches = (cookieHeader: string | undefined, formToken: string | undefined): formToken is string => {

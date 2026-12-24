@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { generateShortCode } from "../src/shortCode.ts";
-import { PUBLIC_HOST, seedDeletedShortLink, seedShortLink, signedInAsOwner, startHarness, type Harness } from "./harness.ts";
+import { OWNER, PUBLIC_HOST, seedDeletedShortLink, seedShortLink, signedInAs, signedInAsOwner, startHarness, type Harness } from "./harness.ts";
 
 const ORIGIN = `https://${PUBLIC_HOST}`;
 
@@ -110,7 +110,7 @@ describe("a create that didn't come from the Owner page", () => {
 });
 
 describe("the anti-CSRF cookie", () => {
-  it("is host-only, Secure, HttpOnly and SameSite=Strict, and kept while the Owner's browser holds it", async () => {
+  it("is host-only, Secure, HttpOnly and SameSite=Strict, lasts no longer than a sign-in session (8 hours), and is kept while the Owner's browser holds it", async () => {
     harness = await startHarness();
 
     const first = await harness.request("/owner", { headers: signedInAsOwner() });
@@ -119,7 +119,7 @@ describe("the anti-CSRF cookie", () => {
       headers: { ...signedInAsOwner(), Cookie: setCookie!.split(";", 1)[0]! },
     });
 
-    expect(setCookie).toMatch(/^__Host-csrf=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
+    expect(setCookie).toMatch(/^__Host-csrf=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=28800; Secure; HttpOnly; SameSite=Strict$/);
     expect(again.headers.getSetCookie()).toEqual([]);
   });
 });
@@ -353,5 +353,23 @@ describe("audit events for a refused Destination", () => {
     expect(auditEvents(harness)).toEqual([
       { event: "audit", action: "short_link_created", actor: "Owner", outcome: "rejected", time: "2026-05-01T08:30:00.000Z" },
     ]);
+  });
+});
+
+describe("a create from a signed-in principal who isn't the Owner", () => {
+  it("AC2: gets 403, creates nothing, and records refused", async () => {
+    harness = await startHarness({ generateShortCode: () => "New00001" });
+    const { cookie, token } = await openOwnerPage(harness);
+    const stranger = signedInAs({ objectId: "44444444-4444-4444-8444-444444444444", tenantId: OWNER.tenantId });
+
+    const response = await harness.request("/owner/links", {
+      method: "POST",
+      headers: { ...stranger, Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ destination: "https://example.org/", csrf: token }).toString(),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await harness.linkStore.get("New00001")).toBeUndefined();
+    expect(auditEvents(harness)).toMatchObject([{ action: "owner_page_refused", actor: "refused", outcome: "refused" }]);
   });
 });

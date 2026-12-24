@@ -114,7 +114,7 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
     if ("problem" in body) {
       return body.problem === "too_large"
         ? send(response, 413, { "Content-Type": TEXT, Connection: "close" }, "Too large.\n")
-        : send(response, 415, { "Content-Type": TEXT }, "Send the Owner page's form.\n");
+        : send(response, 415, { "Content-Type": TEXT, Connection: "close" }, "Send the Owner page's form.\n");
     }
     const csrfToken = onlyValue(body.form, "csrf");
     if (!tokenMatches(request.headers.cookie, csrfToken)) return refuseForgedRequest(response);
