@@ -25,7 +25,7 @@ export const newToken = () => randomBytes(32).toString("base64url");
 export const cookieFor = (token: string) => `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 
 /** Whether the form's token is the one in the request's cookie. */
-export const tokenMatches = (cookieHeader: string | undefined, formToken: string | undefined) => {
+export const tokenMatches = (cookieHeader: string | undefined, formToken: string | undefined): formToken is string => {
   const expected = tokenFrom(cookieHeader);
   if (expected === undefined || formToken === undefined || !TOKEN.test(formToken)) return false;
   return timingSafeEqual(Buffer.from(expected), Buffer.from(formToken));

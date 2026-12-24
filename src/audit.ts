@@ -10,7 +10,7 @@ export type AuditAction = "owner_page_refused" | "owner_request_forged" | "short
 export interface AuditEvent {
   action: AuditAction;
   actor: "Owner" | "refused";
-  outcome: "refused" | "succeeded" | "failed";
+  outcome: "refused" | "succeeded" | "rejected" | "failed";
   shortCode?: string;
 }
 

@@ -21,7 +21,7 @@ export async function readForm(request: IncomingMessage): Promise<FormResult> {
 }
 
 /** The one value of a field, or undefined if it is missing or given more than once. */
-export const single = (form: URLSearchParams, name: string) => {
+export const onlyValue = (form: URLSearchParams, name: string) => {
   const values = form.getAll(name);
   return values.length === 1 ? values[0] : undefined;
 };

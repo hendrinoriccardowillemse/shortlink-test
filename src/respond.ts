@@ -21,10 +21,10 @@ const securityHeaders = (csp: string): Record<string, string> => ({
   "Cache-Control": "no-store",
 });
 
-const OWN = new Set(Object.keys(securityHeaders("")).map((name) => name.toLowerCase()));
+const SECURITY_HEADER_NAMES = new Set(Object.keys(securityHeaders("")).map((name) => name.toLowerCase()));
 
 const write = (response: ServerResponse, status: number, headers: OutgoingHttpHeaders, body: string, csp: string) => {
-  const theirs = Object.entries(headers).filter(([name]) => !OWN.has(name.toLowerCase()));
+  const theirs = Object.entries(headers).filter(([name]) => !SECURITY_HEADER_NAMES.has(name.toLowerCase()));
   response.writeHead(status, { ...Object.fromEntries(theirs), ...securityHeaders(csp) });
   response.end(body);
 };

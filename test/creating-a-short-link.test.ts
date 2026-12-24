@@ -343,3 +343,15 @@ describe("other methods on the create path", () => {
     expect(response.headers.get("allow")).toBe("POST");
   });
 });
+
+describe("audit events for a refused Destination", () => {
+  it("record the create as rejected, with no Short code and no Destination", async () => {
+    harness = await startHarness({ clock: () => new Date("2026-05-01T08:30:00Z") });
+
+    await create(harness, "javascript:alert('Secret-Token-123')");
+
+    expect(auditEvents(harness)).toEqual([
+      { event: "audit", action: "short_link_created", actor: "Owner", outcome: "rejected", time: "2026-05-01T08:30:00.000Z" },
+    ]);
+  });
+});

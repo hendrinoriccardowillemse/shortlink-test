@@ -6,8 +6,8 @@ import type { LinkStore } from "./linkStore.ts";
 import { errorFields, stdoutLog, type Log } from "./log.ts";
 import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
 import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
-import { readForm, single } from "./form.ts";
-import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderOwnerPage } from "./ownerPage.ts";
+import { onlyValue, readForm } from "./form.ts";
+import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderOwnerPage, type CreateProblem } from "./ownerPage.ts";
 import { send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
 
@@ -22,7 +22,7 @@ export interface AppDependencies {
 }
 
 const OWNER_PAGE = "/owner";
-const OWNER_LINKS = "/owner/links";
+const OWNER_SHORT_LINKS = "/owner/links";
 const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
 
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
@@ -40,6 +40,8 @@ const SCRIPT = "text/javascript; charset=utf-8";
 const sendNotFound = (response: ServerResponse) => send(response, 404, { "Content-Type": HTML }, NOT_FOUND_PAGE);
 
 const isGetOrHead = (request: IncomingMessage) => request.method === "GET" || request.method === "HEAD";
+
+const sendForbidden = (response: ServerResponse) => send(response, 403, { "Content-Type": TEXT }, "Forbidden.\n");
 
 const sendMethodNotAllowed = (response: ServerResponse, allow = "GET, HEAD") =>
   send(response, 405, { Allow: allow, "Content-Type": TEXT }, "Method not allowed.\n");
@@ -66,9 +68,9 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
     if (decision === "not_signed_in") return send(response, 302, { Location: SIGN_IN });
     if (decision === "refused") {
       audit({ action: "owner_page_refused", actor: "refused", outcome: "refused" });
-      return send(response, 403, { "Content-Type": TEXT }, "Forbidden.\n");
+      return sendForbidden(response);
     }
-    if (path === OWNER_LINKS) {
+    if (path === OWNER_SHORT_LINKS) {
       return request.method === "POST" ? createShortLink(request, response) : sendMethodNotAllowed(response, "POST");
     }
     if (path !== OWNER_PAGE && path !== COPY_SCRIPT_PATH) return sendNotFound(response);
@@ -82,7 +84,7 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
     const csrfToken = existingToken ?? newToken();
     const shortLinks = await links.list();
     // Only a Short code that is on the list is shown as just created; anything else in the query is ignored.
-    const created = single(new URLSearchParams(query), "created");
+    const created = onlyValue(new URLSearchParams(query), "created");
     const page = renderOwnerPage({
       shortLinks,
       publicHost,
@@ -94,14 +96,8 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
   };
 
   /** The Owner page again, with the reason a create didn't work and the Destination to fix or retry. */
-  const showProblem = async (
-    response: ServerResponse,
-    status: number,
-    csrfToken: string,
-    reason: string,
-    destination: string,
-  ) => {
-    const page = renderOwnerPage({ shortLinks: await links.list(), publicHost, csrfToken, problem: { reason, destination } });
+  const showProblem = async (response: ServerResponse, status: number, csrfToken: string, problem: CreateProblem) => {
+    const page = renderOwnerPage({ shortLinks: await links.list(), publicHost, csrfToken, problem });
     sendOwnerPage(response, status, { "Content-Type": HTML }, page);
   };
 
@@ -109,25 +105,28 @@ export function createApp({ linkStore, clock, generateShortCode, owner, publicHo
   // service's own, checked before the body is read, and its form carries the cookie's token.
   const refuseForgedRequest = (response: ServerResponse) => {
     audit({ action: "owner_request_forged", actor: "Owner", outcome: "refused" });
-    send(response, 403, { "Content-Type": TEXT }, "Forbidden.\n");
+    sendForbidden(response);
   };
 
   const createShortLink = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.headers.origin !== ownOrigin) return refuseForgedRequest(response);
-    const read = await readForm(request);
-    if ("problem" in read) {
-      return read.problem === "too_large"
+    const body = await readForm(request);
+    if ("problem" in body) {
+      return body.problem === "too_large"
         ? send(response, 413, { "Content-Type": TEXT, Connection: "close" }, "Too large.\n")
         : send(response, 415, { "Content-Type": TEXT }, "Send the Owner page's form.\n");
     }
-    const csrfToken = single(read.form, "csrf");
+    const csrfToken = onlyValue(body.form, "csrf");
     if (!tokenMatches(request.headers.cookie, csrfToken)) return refuseForgedRequest(response);
-    const destination = single(read.form, "destination") ?? "";
+    const destination = onlyValue(body.form, "destination") ?? "";
     const result = await links.create(destination);
-    if ("rejected" in result) return showProblem(response, 422, csrfToken!, result.rejected, destination);
+    if ("rejected" in result) {
+      audit({ action: "short_link_created", actor: "Owner", outcome: "rejected" });
+      return showProblem(response, 422, csrfToken, { reason: result.rejected, destination });
+    }
     if ("failed" in result) {
       audit({ action: "short_link_created", actor: "Owner", outcome: "failed" });
-      return showProblem(response, 503, csrfToken!, result.failed, destination);
+      return showProblem(response, 503, csrfToken, { reason: result.failed, destination });
     }
     audit({ action: "short_link_created", actor: "Owner", outcome: "succeeded", shortCode: result.created.shortCode });
     send(response, 303, { Location: `${OWNER_PAGE}?created=${result.created.shortCode}` });

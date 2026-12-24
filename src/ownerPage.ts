@@ -50,7 +50,12 @@ export interface OwnerPageView {
   /** The Short code just created, to show with its copy button. */
   created?: string;
   /** Why the last create didn't work, and the Destination the Owner sent, to fix or retry. */
-  problem?: { reason: string; destination: string };
+  problem?: CreateProblem;
+}
+
+export interface CreateProblem {
+  reason: string;
+  destination: string;
 }
 
 const createdPanel = (shortCode: string, publicHost: string) => {
@@ -62,7 +67,7 @@ const createdPanel = (shortCode: string, publicHost: string) => {
 </output>`;
 };
 
-const createForm = (csrfToken: string, problem?: { reason: string; destination: string }) => `<form method="post" action="/owner/links">
+const createForm = (csrfToken: string, problem?: CreateProblem) => `<form method="post" action="/owner/links">
 ${problem ? `<p role="alert">${escapeHtml(problem.reason)}</p>\n` : ""}
 <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
 <label for="destination">Destination</label>
