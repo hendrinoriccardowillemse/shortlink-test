@@ -30,6 +30,15 @@ GitHub Actions, on GitHub-hosted Linux runners.
 
 Bicep in `infra/`.
 
+`scripts/setup-azure.sh` creates what the deploy identities cannot, so Bicep refers to these as existing and never creates them. `<env>` is `staging` or `production`:
+
+- `rg-shortlink-<env>`: the resource group. A policy allows only `southafricanorth`; production has a delete lock.
+- `id-shortlink-app-<env>`: the identity the app and the backup job run as. A deploy may give data roles to this identity only: Storage Table Data Contributor, Storage Table Data Reader and Storage Blob Data Contributor.
+- `id-shortlink-deploy-<env>`: the identity GitHub Actions deploys as. Its custom role, "Shortlink deployer", lists every action it may take; a new resource type needs a new action there and a re-run.
+- The sign-in registration has no client secret, so there is no Key Vault. Its client ID is the `SIGN_IN_CLIENT_ID` environment variable.
+
+Name the container app `ca-shortlink-<env>`: the script looks it up to set the sign-in redirect URI, so re-run the script after an environment's first deploy.
+
 ## Cost
 
 - **Account:** Azure free account. Its credit lasts 30 days; then the subscription must be upgraded to pay-as-you-go or it is disabled. After the upgrade there is no spending cap; only the free grants stay free.
