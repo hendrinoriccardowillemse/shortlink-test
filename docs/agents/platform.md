@@ -28,7 +28,9 @@ GitHub Actions, on GitHub-hosted Linux runners.
 
 ## Infrastructure as code
 
-Bicep in `infra/`.
+Bicep in `infra/`, with one parameter file per environment. Each takes `CONTAINER_IMAGE` (by digest), `SIGN_IN_CLIENT_ID`, `OWNER_OBJECT_ID` and `OWNER_TENANT_ID` from the environment.
+
+Scan it with `python scripts/scan-infra.py`, never a bare `checkov`, which exits 0 when it can't parse a file. `--self-test` proves the gate fails when the built-in sign-in is weakened (AC6). Checkov's parser rejects `fail()` and calls split over several lines, so keep both out of `.bicep` files.
 
 `scripts/setup-azure.sh` creates what the deploy identities cannot, so Bicep refers to these as existing and never creates them. `<env>` is `staging` or `production`:
 
