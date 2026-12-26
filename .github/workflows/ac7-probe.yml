@@ -1,0 +1,52 @@
+name: AC7 probe
+
+# Throwaway: proves a pull request can't get an Azure token. Never merge this.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  azure-refuses:
+    name: Azure refuses a pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        identity: [staging, production]
+    env:
+      TENANT: ${{ secrets.AC7_TENANT_ID }}
+      CLIENT: ${{ matrix.identity == 'staging' && secrets.AC7_STAGING_CLIENT_ID || secrets.AC7_PRODUCTION_CLIENT_ID }}
+    steps:
+      - name: Ask Azure for a token as this deploy identity
+        run: |
+          set -euo pipefail
+          test -n "$TENANT" && test -n "$CLIENT"
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "::add-mask::$jwt"
+          echo "subject: $(jq -rR 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson | .sub' <<<"$jwt")"
+          answer=$(curl -sS "https://login.microsoftonline.com/$TENANT/oauth2/v2.0/token" \
+            --data-urlencode grant_type=client_credentials \
+            --data-urlencode "client_id=$CLIENT" \
+            --data-urlencode scope=https://management.azure.com/.default \
+            --data-urlencode client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+            --data-urlencode "client_assertion=$jwt")
+          if jq -e .access_token >/dev/null <<<"$answer"; then echo "FAIL: Azure gave a token"; exit 1; fi
+          code=$(jq -r '.error_codes[0]' <<<"$answer")
+          echo "Azure error: AADSTS$code"
+          # 700213: no federated credential matches this token's subject.
+          test "$code" = 700213
+          echo "PASS: refused, because no federated credential trusts a pull request"
+
+  github-refuses:
+    name: GitHub refuses the staging environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - run: echo "REACHED a job bound to staging from a pull request"
