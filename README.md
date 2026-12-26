@@ -4,14 +4,14 @@ A small link shortener: you paste a long URL, get a short code, and the short li
 
 ## Development
 
-Needs Node.js 26 or later.
+Needs Node.js 26 or later, and [gitleaks](https://github.com/gitleaks/gitleaks) for the pre-push hook (Windows: `winget install Gitleaks.Gitleaks`).
 
 ```sh
 npm install
 npm run typecheck
 npm test        # starts an in-memory Azurite and runs the app in-process against it
 npm run build   # compiles to dist/
-npm run check   # all three; the pre-push hook runs this
+npm run check   # all three; the pre-push hook runs this, after gitleaks
 git config core.hooksPath .githooks   # once per clone, to turn the hook on
 ```
 
