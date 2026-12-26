@@ -1,5 +1,5 @@
 import { RestError, type TableClient } from "@azure/data-tables";
-import type { LinkStore, StoredLink } from "./linkStore.ts";
+import { isWorking, type LinkStore, type StoredLink } from "./linkStore.ts";
 import { isShortCode } from "./shortCode.ts";
 
 // One entity per Short code: the Short code is the partition key, so a lookup is a single key read.
@@ -81,7 +81,7 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
       const working: StoredLink[] = [];
       for await (const entity of table.listEntities<LinkEntity>()) {
         const link = toStoredLink(entity);
-      if (link && link.deletedAt === undefined && link.destination !== undefined) working.push(link);
+        if (link && isWorking(link)) working.push(link);
       }
       return working.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },
@@ -91,7 +91,7 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
       for (let attempt = 1; attempt <= clickAttempts; attempt++) {
         const entity = await read(shortCode);
         const link = entity && toStoredLink(entity);
-        if (!entity || !link || link.destination === undefined || link.deletedAt !== undefined) return false;
+        if (!entity || !link || !isWorking(link)) return false;
         try {
           await table.updateEntity(
             { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: entity.clickTotal + 1 },
@@ -104,6 +104,27 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
         }
       }
       return false;
+    },
+
+    async markDeleted(shortCode, deletedAt) {
+      const entity = await read(shortCode);
+      const link = entity && toStoredLink(entity);
+      if (!link || !isWorking(link)) return false;
+      try {
+        // Replace, not Merge: a merge would leave the Destination in place. The Click total
+        // goes too (docs/agents/security.md, Retention). The write is
+        // unconditional, so a run of Clicks can't hold a delete off; a Click under way holds the
+        // old ETag, so it is refused and can't undo this.
+        await table.updateEntity<LinkEntity>(
+          { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: 0, createdAt: link.createdAt, deletedAt },
+          "Replace",
+          { etag: "*" },
+        );
+        return true;
+      } catch (error) {
+        if (statusOf(error) === 404) return false;
+        throw error;
+      }
     },
 
     async ping() {

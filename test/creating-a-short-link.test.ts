@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { generateShortCode } from "../src/shortCode.ts";
 import {
+  auditEvents,
   insertsBroken,
+  openOwnerPage,
+  ORIGIN,
   OWNER,
+  postOwnerForm,
   PUBLIC_HOST,
   seedDeletedShortLink,
   seedShortLink,
@@ -12,22 +16,11 @@ import {
   type Harness,
 } from "./harness.ts";
 
-const ORIGIN = `https://${PUBLIC_HOST}`;
-
 let harness: Harness | undefined;
 afterEach(async () => {
   await harness?.close();
   harness = undefined;
 });
-
-/** What the Owner's browser holds after loading the Owner page: its anti-CSRF cookie and the form's token. */
-async function openOwnerPage(h: Harness) {
-  const response = await h.request("/owner", { headers: signedInAsOwner() });
-  const cookie = response.headers.getSetCookie().find((c) => c.startsWith("__Host-csrf="))?.split(";", 1)[0];
-  const token = (await response.text()).match(/<input type="hidden" name="csrf" value="([^"]*)">/)?.[1];
-  if (!cookie || !token) throw new Error("the Owner page gave no anti-CSRF cookie or token");
-  return { cookie, token };
-}
 
 interface CreateOptions {
   origin?: string | null;
@@ -38,21 +31,9 @@ interface CreateOptions {
 /** Posts the create form the way the Owner's browser would, with parts left out or changed on request. */
 async function create(h: Harness, destination: string, options: CreateOptions = {}) {
   const session = await openOwnerPage(h);
-  const origin = options.origin === undefined ? ORIGIN : options.origin;
-  const cookie = options.cookie === undefined ? session.cookie : options.cookie;
-  const token = options.token === undefined ? session.token : options.token;
-  const form = new URLSearchParams({ destination });
-  if (token !== null) form.set("csrf", token);
-  return h.request("/owner/links", {
-    method: "POST",
-    headers: {
-      ...signedInAsOwner(),
-      "Content-Type": "application/x-www-form-urlencoded",
-      ...(origin !== null ? { Origin: origin } : {}),
-      ...(cookie !== null ? { Cookie: cookie } : {}),
-    },
-    body: form.toString(),
-  });
+  const { origin, cookie = session.cookie, token = session.token } = options;
+  const fields = { destination, ...(token !== null ? { csrf: token } : {}) };
+  return postOwnerForm(h, "/owner/links", { fields, cookie, ...(origin !== undefined ? { origin } : {}) });
 }
 
 const ownerPage = async (h: Harness, path = "/owner") => (await h.request(path, { headers: signedInAsOwner() })).text();
@@ -267,9 +248,6 @@ describe("Short codes", () => {
     expect(locations[0]).not.toBe(locations[1]);
   });
 });
-
-const auditEvents = (h: Harness) =>
-  h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === "audit");
 
 describe("audit events for creating", () => {
   it("record a Short link created with its Short code, time and outcome, and no Destination", async () => {

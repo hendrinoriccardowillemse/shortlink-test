@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { StoredLink } from "../src/linkStore.ts";
 import {
+  auditEvents,
+  openOwnerPage,
   OWNER,
   seedDeletedShortLink,
   seedShortLink,
@@ -12,9 +14,6 @@ import {
 
 const STRANGER = { objectId: "44444444-4444-4444-8444-444444444444", tenantId: OWNER.tenantId, name: "Mallory Stranger" };
 const OTHER_TENANT = "55555555-5555-4555-8555-555555555555";
-
-const auditEvents = (harness: Harness) =>
-  harness.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === "audit");
 
 const base64Json = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 
@@ -368,5 +367,21 @@ describe("a malformed row in storage", () => {
     const response = await harness.request("/BadDest2", { redirect: "manual" });
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe("signing out", () => {
+  it("AC23: is offered on the Owner page through the platform's sign-out, and the next request for the page is sent to sign in", async () => {
+    harness = await startHarness();
+
+    const page = await (await harness.request("/owner", { headers: signedInAsOwner() })).text();
+    expect(page).toContain('<a href="/.auth/logout">Sign out</a>');
+
+    // Once signed out, the platform puts no principal on the request; the browser keeps the anti-CSRF cookie.
+    const { cookie } = await openOwnerPage(harness);
+    const next = await harness.request("/owner", { headers: { Cookie: cookie } });
+
+    expect(next.status).toBe(302);
+    expect(next.headers.get("location")).toBe("/.auth/login/aad?post_login_redirect_uri=%2Fowner");
   });
 });

@@ -24,7 +24,8 @@ Accounts are undecided until `/ask-for-context`. The table already covers them, 
 
 | What | Kept for | Then |
 | --- | --- | --- |
-| Link (long URL, short code, click total) | until its creator deletes it | removed within 30 days |
+| Link (long URL, click total) | until its creator deletes it | erased at once, and gone from backups within 30 days |
+| Short code of a deleted link, with its created and deleted times | for good, so it is never given out again | not removed: Public, and identifies no one |
 | Creator account (if accounts are added) | until the account is closed, plus 30 days | deleted |
 | Ordinary logs | 30 days | deleted |
 | Audit log | 1 year | deleted |

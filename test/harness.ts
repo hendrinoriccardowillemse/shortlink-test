@@ -25,6 +25,8 @@ export const OWNER = {
   tenantId: "22222222-2222-4222-8222-222222222222",
 } as const;
 export const PUBLIC_HOST = "s.example.test";
+/** The Origin a browser sends from the Owner page. */
+export const ORIGIN = `https://${PUBLIC_HOST}`;
 
 const OBJECT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 const TENANT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/tenantid";
@@ -120,6 +122,47 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   };
 }
 
+/** The audit events among the app's log lines. */
+export const auditEvents = (harness: Harness) =>
+  harness.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === "audit");
+
+/**
+ * What the Owner's browser holds after loading the Owner page, or another page of its forms:
+ * its anti-CSRF cookie and the form's token.
+ */
+export async function openOwnerPage(harness: Harness, path = "/owner") {
+  const response = await harness.request(path, { headers: signedInAsOwner() });
+  const cookie = response.headers.getSetCookie().find((c) => c.startsWith("__Host-csrf="))?.split(";", 1)[0];
+  const token = (await response.text()).match(/<input type="hidden" name="csrf" value="([^"]*)">/)?.[1];
+  if (!cookie || !token) throw new Error(`${path} gave no anti-CSRF cookie or token`);
+  return { cookie, token };
+}
+
+/** What a request from one of the Owner page's forms carries; change or leave out parts to forge one. */
+export interface OwnerFormRequest {
+  fields: Record<string, string>;
+  cookie: string | null;
+  origin?: string | null;
+  principal?: Record<string, string>;
+}
+
+/** Posts one of the Owner page's forms the way the Owner's browser would. */
+export const postOwnerForm = (
+  harness: Harness,
+  path: string,
+  { fields, cookie, origin = ORIGIN, principal = signedInAsOwner() }: OwnerFormRequest,
+) =>
+  harness.request(path, {
+    method: "POST",
+    headers: {
+      ...principal,
+      "Content-Type": "application/x-www-form-urlencoded",
+      ...(origin !== null ? { Origin: origin } : {}),
+      ...(cookie !== null ? { Cookie: cookie } : {}),
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+
 export async function seedShortLink(
   harness: Harness,
   shortCode: string,
@@ -160,13 +203,13 @@ export function lostRaces(times: number): StorageFaults {
   ];
 }
 
-/** Every Click update fails, as if storage answered 503 Server Busy. */
-export function clickUpdatesBroken(): StorageFaults {
+/** Every update of a stored Short link (a Click or a delete) fails, as if storage answered 503 Server Busy. */
+export function updatesBroken(): StorageFaults {
   return [
     {
       position: "perCall",
       policy: {
-        name: "clickUpdatesBroken",
+        name: "updatesBroken",
         sendRequest: (request, next) => {
           if (isClickUpdate(request.method)) {
             return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
@@ -187,6 +230,61 @@ export function insertsBroken(): StorageFaults {
         name: "insertsBroken",
         sendRequest: (request, next) => {
           if (request.method === "POST") return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
+/** Every read of one Short link fails, as if storage answered 503 Server Busy. */
+export function readsBroken(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "readsBroken",
+        sendRequest: (request, next) => {
+          if (request.method === "GET" && request.url.includes("PartitionKey=")) {
+            return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          }
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
+/** Every delete's write reaches storage and is kept, but its answer is lost on the way back. */
+export function deleteAnswersLost(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "deleteAnswersLost",
+        sendRequest: async (request, next) => {
+          const response = await next(request);
+          if (request.method === "PUT") throw new RestError("socket hang up", { code: "ECONNRESET", request });
+          return response;
+        },
+      },
+    },
+  ];
+}
+
+/** Runs `act` once, after a delete has read the Short link and before its write reaches storage. */
+export function beforeDeleteWrite(act: () => Promise<unknown>): StorageFaults {
+  let done = false;
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "beforeDeleteWrite",
+        sendRequest: async (request, next) => {
+          if (request.method === "PUT" && !done) {
+            done = true;
+            await act();
+          }
           return next(request);
         },
       },
