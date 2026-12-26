@@ -216,9 +216,75 @@ image_is_public() {
   curl -fsS -o /dev/null -H "Authorization: Bearer $token" "https://ghcr.io/v2/$name/tags/list" 2>/dev/null
 }
 
+# The tenant Microsoft uses for every personal account, so it identifies no one.
+PERSONAL_TENANT=9188040d-6c67-4c5b-b112-36a304b66dad
+
+# Microsoft's own sign-in for command-line tools ("Microsoft Graph Command Line Tools").
+SIGN_IN_TOOL=14d82eec-204b-4c2f-b7e8-296a70dab67e
+PERSONAL_SIGN_IN=https://login.microsoftonline.com/consumers/oauth2/v2.0
+
+# json FIELD prints that text field of the flat JSON on stdin, or nothing. Plain sed, so the
+# script needs only gh and curl.
+json() { tr -d '\r\n' | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | sed 's#\\/#/#g'; }
+
+# token_claims prints the claims inside the ID token on stdin.
+token_claims() {
+  local part
+  part=$(cut -d. -f2 | tr '_-' '/+')
+  while (( ${#part} % 4 )); do part+="="; done
+  base64 -d <<<"$part"
+}
+
+# owner_object_id signs the Owner in and prints their object ID, exactly as the Owner page
+# will see it. Graph Explorer can't be used for this: for an account that also owns an
+# Azure subscription it shows the ID from that directory, which is a different one. The
+# sign-in asks for the profile only, and its token is dropped here.
+owner_object_id() {
+  local start code answer error claims id deadline=$((SECONDS + 600))
+  start=$(curl -sS --max-time 20 "$PERSONAL_SIGN_IN/devicecode" \
+    --data-urlencode "client_id=$SIGN_IN_TOOL" --data-urlencode "scope=openid profile") || return 1
+  code=$(json device_code <<<"$start")
+  [[ -n "$code" ]] || return 1
+  {
+    step "Enter this code on the page that opens:  $BOLD$(json user_code <<<"$start")$RESET"
+    step "Sign in with the personal Microsoft account that will own the Short links."
+    step "It names the app 'Microsoft Graph Command Line Tools'. Accept, then come back."
+    open_url "$(json verification_uri <<<"$start")"
+    note "Waiting for you to sign in (10 minutes at most)."
+  } >&2
+  while (( SECONDS < deadline )); do
+    sleep 5
+    answer=$(curl -sS --max-time 20 "$PERSONAL_SIGN_IN/token" \
+      --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+      --data-urlencode "client_id=$SIGN_IN_TOOL" --data-urlencode "device_code=$code") || continue
+    error=$(json error <<<"$answer")
+    case "$error" in
+      authorization_pending | slow_down) continue ;;
+      "") break ;;
+      *) warn "Microsoft ended the sign-in: $error" >&2; return 1 ;;
+    esac
+  done
+  # Straight from Microsoft over HTTPS, so the token's signature needs no check.
+  claims=$(json id_token <<<"${answer:-}" | token_claims) || return 1
+  id=$(json oid <<<"$claims")
+  [[ "$(json tid <<<"$claims")" == "$PERSONAL_TENANT" && "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
+  echo "$id"
+}
+
+# set_environment_secret NAME VALUE ENVIRONMENT: the library's set_secret has no environments.
+set_environment_secret() {
+  if printf '%s' "$2" | gh secret set "$1" --env "$3" >/dev/null 2>&1; then
+    WRITTEN_SECRET+=("$1 ($3)")
+    say "Set the secret $1 on $3."
+  else
+    SKIPPED+=("the secret $1 on $3")
+    warn "GitHub refused the secret $1 on $3."
+  fi
+}
+
 run_wizard() {
 
-TOTAL_STAGES=4
+TOTAL_STAGES=5
 
 if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
   warn "Install the GitHub CLI and sign in first: gh auth login"
@@ -261,9 +327,28 @@ else
 fi
 pause
 
+stage "The Owner's IDs"
+say "The Owner page lets in one Microsoft account: yours. This stores its ID on both"
+say "environments, as a secret so that the public workflow logs never show it (#12)."
+if confirm "Set or replace the Owner's IDs now?"; then
+  if OWNER_ID=$(owner_object_id); then
+    say "Signed in. The ID is stored without being shown."
+    for env in staging production; do
+      set_environment_secret OWNER_OBJECT_ID "$OWNER_ID" "$env"
+      set_var OWNER_TENANT_ID "$PERSONAL_TENANT" "$env"
+    done
+  else
+    warn "The sign-in didn't give a personal account's ID, so nothing was set."
+    SKIPPED+=("the Owner's IDs: re-run this script")
+  fi
+else
+  SKIPPED+=("the Owner's IDs, unless they are set already")
+fi
+pause
+
 stage "Protect main"
 say "Changes reach main only through a pull request whose gates all pass:"
-say "quality, secrets, sast, dependencies, container."
+say "quality, secrets, sast, dependencies, iac, container."
 say "No approving review is required. The rule applies to admins too, so you"
 say "can't push straight to main any more. Force pushes and deletion are blocked."
 warn "This replaces any protection main already has."
@@ -276,6 +361,7 @@ if confirm "Protect main on $REPO?"; then
    {"context": "secrets", "app_id": 15368},
    {"context": "sast", "app_id": 15368},
    {"context": "dependencies", "app_id": 15368},
+   {"context": "iac", "app_id": 15368},
    {"context": "container", "app_id": 15368}]},
  "enforce_admins": true,
  "required_pull_request_reviews": {"required_approving_review_count": 0},
