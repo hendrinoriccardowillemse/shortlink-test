@@ -5,7 +5,7 @@
 import type { Clock } from "./clock.ts";
 import type { Log } from "./log.ts";
 
-export type AuditAction = "owner_page_refused" | "owner_request_forged" | "short_link_created";
+export type AuditAction = "owner_page_refused" | "owner_request_forged" | "short_link_created" | "short_link_deleted";
 
 export interface AuditEvent {
   action: AuditAction;

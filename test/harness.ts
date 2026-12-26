@@ -25,6 +25,8 @@ export const OWNER = {
   tenantId: "22222222-2222-4222-8222-222222222222",
 } as const;
 export const PUBLIC_HOST = "s.example.test";
+/** The Origin a browser sends from the Owner page. */
+export const ORIGIN = `https://${PUBLIC_HOST}`;
 
 const OBJECT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 const TENANT_ID_CLAIM = "http://schemas.microsoft.com/identity/claims/tenantid";
@@ -120,6 +122,22 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   };
 }
 
+/** The audit events among the app's log lines. */
+export const auditEvents = (harness: Harness) =>
+  harness.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === "audit");
+
+/**
+ * What the Owner's browser holds after loading the Owner page, or another page of its forms:
+ * its anti-CSRF cookie and the form's token.
+ */
+export async function openOwnerPage(harness: Harness, path = "/owner") {
+  const response = await harness.request(path, { headers: signedInAsOwner() });
+  const cookie = response.headers.getSetCookie().find((c) => c.startsWith("__Host-csrf="))?.split(";", 1)[0];
+  const token = (await response.text()).match(/<input type="hidden" name="csrf" value="([^"]*)">/)?.[1];
+  if (!cookie || !token) throw new Error(`${path} gave no anti-CSRF cookie or token`);
+  return { cookie, token };
+}
+
 export async function seedShortLink(
   harness: Harness,
   shortCode: string,
@@ -187,6 +205,44 @@ export function insertsBroken(): StorageFaults {
         name: "insertsBroken",
         sendRequest: (request, next) => {
           if (request.method === "POST") return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
+/** Every read of one Short link fails, as if storage answered 503 Server Busy. */
+export function readsBroken(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "readsBroken",
+        sendRequest: (request, next) => {
+          if (request.method === "GET" && request.url.includes("PartitionKey=")) {
+            return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
+          }
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
+/** Runs `act` once, after a delete has read the Short link and before its write reaches storage. */
+export function beforeDeleteWrite(act: () => Promise<unknown>): StorageFaults {
+  let done = false;
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "beforeDeleteWrite",
+        sendRequest: async (request, next) => {
+          if (request.method === "PUT" && !done) {
+            done = true;
+            await act();
+          }
           return next(request);
         },
       },

@@ -7,7 +7,7 @@ import { errorFields, stdoutLog, type Log } from "./log.ts";
 import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
 import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
 import { onlyValue, readForm } from "./form.ts";
-import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderOwnerPage, type CreateProblem } from "./ownerPage.ts";
+import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderDeletePage, renderOwnerPage, type CreateProblem } from "./ownerPage.ts";
 import { send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
 
@@ -25,6 +25,7 @@ export interface AppDependencies {
 
 const OWNER_PAGE = "/owner";
 const OWNER_SHORT_LINKS = "/owner/links";
+const DELETE_SHORT_LINK = /^\/owner\/links\/([^/]+)\/delete$/;
 const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
 
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
@@ -83,15 +84,28 @@ export function createApp({
     if (path === OWNER_SHORT_LINKS) {
       return request.method === "POST" ? createShortLink(request, response) : sendMethodNotAllowed(response, "POST");
     }
+    const toDelete = DELETE_SHORT_LINK.exec(path)?.[1];
+    if (toDelete !== undefined && isShortCode(toDelete)) {
+      if (request.method === "POST") return deleteShortLink(toDelete, request, response);
+      if (isGetOrHead(request)) return confirmDelete(toDelete, request, response);
+      return sendMethodNotAllowed(response, "GET, HEAD, POST");
+    }
     if (path !== OWNER_PAGE && path !== COPY_SCRIPT_PATH) return sendNotFound(response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === COPY_SCRIPT_PATH) return send(response, 200, { "Content-Type": SCRIPT }, COPY_SCRIPT);
     await showOwnerPage(request, response, query);
   };
 
+  /** The browser's anti-CSRF token, or a new one with the header that sets its cookie. */
+  const csrfFor = (request: IncomingMessage) => {
+    const existing = tokenFrom(request.headers.cookie);
+    if (existing !== undefined) return { csrfToken: existing, cookie: {} };
+    const csrfToken = newToken();
+    return { csrfToken, cookie: { "Set-Cookie": cookieFor(csrfToken) } };
+  };
+
   const showOwnerPage = async (request: IncomingMessage, response: ServerResponse, query: string) => {
-    const existingToken = tokenFrom(request.headers.cookie);
-    const csrfToken = existingToken ?? newToken();
+    const { csrfToken, cookie } = csrfFor(request);
     const shortLinks = await links.list();
     // Only a Short code that is on the list is shown as just created; anything else in the query is ignored.
     const created = onlyValue(new URLSearchParams(query), "created");
@@ -101,7 +115,6 @@ export function createApp({
       csrfToken,
       ...(created !== undefined && shortLinks.some((link) => link.shortCode === created) ? { created } : {}),
     });
-    const cookie = existingToken === undefined ? { "Set-Cookie": cookieFor(csrfToken) } : {};
     sendOwnerPage(response, 200, { "Content-Type": HTML, ...cookie }, page);
   };
 
@@ -113,22 +126,31 @@ export function createApp({
 
   // A state-changing request must come from the Owner page itself (SR4): its Origin is this
   // service's own, checked before the body is read, and its form carries the cookie's token.
-  const refuseForgedRequest = (response: ServerResponse) => {
+  const refuseForgedRequest = (response: ServerResponse): undefined => {
     audit({ action: "owner_request_forged", actor: "Owner", outcome: "refused" });
     sendForbidden(response);
   };
 
-  const createShortLink = async (request: IncomingMessage, response: ServerResponse) => {
+  /** The form of a request from the Owner page itself; undefined once any other has been refused. */
+  const readOwnerForm = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.headers.origin !== ownOrigin) return refuseForgedRequest(response);
     const body = await readForm(request);
     if ("problem" in body) {
-      return body.problem === "too_large"
+      body.problem === "too_large"
         ? send(response, 413, { "Content-Type": TEXT, Connection: "close" }, "Too large.\n")
         : send(response, 415, { "Content-Type": TEXT, Connection: "close" }, "Send the Owner page's form.\n");
+      return undefined;
     }
     const csrfToken = onlyValue(body.form, "csrf");
     if (!tokenMatches(request.headers.cookie, csrfToken)) return refuseForgedRequest(response);
-    const destination = onlyValue(body.form, "destination") ?? "";
+    return { form: body.form, csrfToken };
+  };
+
+  const createShortLink = async (request: IncomingMessage, response: ServerResponse) => {
+    const submitted = await readOwnerForm(request, response);
+    if (!submitted) return;
+    const { form, csrfToken } = submitted;
+    const destination = onlyValue(form, "destination") ?? "";
     const result = await links.create(destination);
     if ("rejected" in result) {
       audit({ action: "short_link_created", actor: "Owner", outcome: "rejected" });
@@ -140,6 +162,31 @@ export function createApp({
     }
     audit({ action: "short_link_created", actor: "Owner", outcome: "succeeded", shortCode: result.created.shortCode });
     send(response, 303, { Location: `${OWNER_PAGE}?created=${result.created.shortCode}` });
+  };
+
+  const confirmDelete = async (shortCode: string, request: IncomingMessage, response: ServerResponse) => {
+    const shortLink = await links.find(shortCode);
+    if (!shortLink) return sendNotFound(response);
+    const { csrfToken, cookie } = csrfFor(request);
+    const page = renderDeletePage({ shortCode, destination: shortLink.destination, publicHost, csrfToken });
+    sendOwnerPage(response, 200, { "Content-Type": HTML, ...cookie }, page);
+  };
+
+  const deleteShortLink = async (shortCode: string, request: IncomingMessage, response: ServerResponse) => {
+    const submitted = await readOwnerForm(request, response);
+    if (!submitted) return;
+    const result = await links.delete(shortCode);
+    if (result === "not_found") {
+      audit({ action: "short_link_deleted", actor: "Owner", outcome: "rejected", shortCode });
+      return sendNotFound(response);
+    }
+    if (result !== "deleted") {
+      audit({ action: "short_link_deleted", actor: "Owner", outcome: "failed", shortCode });
+      const page = renderDeletePage({ shortCode, publicHost, csrfToken: submitted.csrfToken, problem: result.failed });
+      return sendOwnerPage(response, 503, { "Content-Type": HTML }, page);
+    }
+    audit({ action: "short_link_deleted", actor: "Owner", outcome: "succeeded", shortCode });
+    send(response, 303, { Location: OWNER_PAGE });
   };
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {

@@ -1,7 +1,7 @@
-// The domain core. Delete joins create, list and follow in a later chunk.
+// The domain core: create, list, delete and follow Short links.
 import type { Clock } from "./clock.ts";
 import { checkDestination } from "./destination.ts";
-import type { LinkStore, StoredLink } from "./linkStore.ts";
+import { isWorking, type LinkStore, type StoredLink, type WorkingLink } from "./linkStore.ts";
 import { errorFields, type Log } from "./log.ts";
 
 export interface LinkServiceDependencies {
@@ -16,6 +16,9 @@ export interface LinkServiceDependencies {
 /** Created; rejected, with the reason to show; or failed, with the error to show. */
 export type CreateResult = { created: StoredLink } | { rejected: string } | { failed: string };
 
+/** Deleted; not found, when no Short link with that Short code still works; or failed, with the error to show. */
+export type DeleteResult = "deleted" | "not_found" | { failed: string };
+
 // 62⁸ codes make even one collision vanishingly rare, so a few in a row means something is wrong.
 const CREATE_ATTEMPTS = 5;
 
@@ -29,6 +32,10 @@ export interface LinkService {
   follow(shortCode: string): Promise<string | undefined>;
   /** The Destination of a Short link that works, without adding a Click. */
   destinationOf(shortCode: string): Promise<string | undefined>;
+  /** The Short link, if it still works; undefined if its Short code is unknown or deleted. */
+  find(shortCode: string): Promise<WorkingLink | undefined>;
+  /** Deletes the Short link: it stops working at once, its Destination is erased and its Short code is kept. */
+  delete(shortCode: string): Promise<DeleteResult>;
   /** Every Short link that still works, newest first. */
   list(): Promise<StoredLink[]>;
 }
@@ -44,7 +51,7 @@ const CLICK_WAIT_MS = 1_000;
  * can never send a Visitor to script, data or a local file.
  */
 const workingDestination = (link: StoredLink | undefined) => {
-  if (!link || link.deletedAt !== undefined || link.destination === undefined) return undefined;
+  if (!link || !isWorking(link)) return undefined;
   const url = URL.parse(link.destination);
   return url && (url.protocol === "https:" || url.protocol === "http:") ? url.href : undefined;
 };
@@ -91,6 +98,18 @@ export function createLinkService({ linkStore, clock, generateShortCode, ownHost
       return { failed: "No free Short code was found. Try again." };
     },
     destinationOf,
+    async find(shortCode) {
+      const link = await linkStore.get(shortCode);
+      return link && isWorking(link) ? link : undefined;
+    },
+    async delete(shortCode) {
+      try {
+        return (await linkStore.markDeleted(shortCode, clock())) ? "deleted" : "not_found";
+      } catch (error) {
+        log("short_link_not_deleted", errorFields(error));
+        return { failed: "The Short link could not be deleted. Try again." };
+      }
+    },
     list: () => linkStore.list(),
     async follow(shortCode) {
       const destination = await destinationOf(shortCode);
