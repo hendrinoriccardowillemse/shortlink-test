@@ -1,0 +1,49 @@
+name: Deploy
+
+# Runs the gates, then publishes the image they scanned. The staging and production
+# jobs arrive with infra/ in #13. They must declare `environment: staging` or
+# `environment: production`, and only they may ask for `id-token: write`.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    uses: ./.github/workflows/ci.yml
+    with:
+      save-image: true
+
+  publish:
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - name: Push the scanned image to GitHub Container Registry
+        id: push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load --input image.tar
+          docker tag "shortlink:$GITHUB_SHA" "$image:$GITHUB_SHA"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_SHA"
+          docker logout ghcr.io
+          # Deploys use the digest, which can't be moved to another image as a tag can.
+          digest="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_SHA" | grep -m1 "^$image@")"
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published \`$digest\`" >> "$GITHUB_STEP_SUMMARY"

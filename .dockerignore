@@ -1,0 +1,7 @@
+# Allowlist: a new file stays out of the build, and so out of the public image, until it is named here.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src
