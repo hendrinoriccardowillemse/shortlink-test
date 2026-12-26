@@ -337,6 +337,13 @@ assign() {
   return 1
 }
 
+# assigned_roles PRINCIPAL_ID lists the scope and role ID of every role it holds in the
+# subscription. By ID, because Azure can leave a new custom role's name empty for a while.
+assigned_roles() {
+  az role assignment list --all --query "[?principalId=='$1'].[scope, roleDefinitionId]" --output tsv \
+    | sed -E 's#\t.*/#\t#' | sort
+}
+
 # app_host ENVIRONMENT is the container app's web address, or empty before #13 creates it.
 app_host() {
   local id
@@ -540,8 +547,8 @@ for env in "${ENVIRONMENTS[@]}"; do
   check "nothing outside Azure can sign in as the app identity" \
     "$(az identity federated-credential list --identity-name "$(app_identity "$env")" --resource-group "$(group "$env")" --query 'length(@)' --output tsv)" 0
   check "the deploy identity has exactly two roles, both on its own group" \
-    "$(az role assignment list --all --query "[?principalId=='$DEPLOY_PRINCIPAL'].[scope, roleDefinitionName]" --output tsv | sort)" \
-    "$(printf '%s\t%s\n' "$SCOPE" "Role Based Access Control Administrator" "$SCOPE" "$DEPLOY_ROLE" | sort)"
+    "$(assigned_roles "$DEPLOY_PRINCIPAL")" \
+    "$(printf '%s\t%s\n' "$SCOPE" "$RBAC_ADMIN" "$SCOPE" "$ROLE_ID" | sort)"
   check "it can grant only the three data roles, only to the app identity" \
     "$(az role assignment list --scope "$SCOPE" --query "[?principalId=='$DEPLOY_PRINCIPAL' && ends_with(roleDefinitionId, '$RBAC_ADMIN')].condition | [0]" --output tsv)" \
     "$(grant_condition "$APP_PRINCIPAL")"
