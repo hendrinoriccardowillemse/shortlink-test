@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   auditEvents,
   beforeDeleteWrite,
+  deleteAnswersLost,
   openOwnerPage,
   ORIGIN,
   OWNER,
@@ -181,6 +182,7 @@ describe("a delete that didn't come from the Owner page", () => {
     const response = await postOwnerForm(harness, deletePath(CODE), { fields: { csrf: token }, cookie, principal });
 
     expect(response.status).toBe(403);
+    expect(auditEvents(harness)).toMatchObject([{ action: "owner_page_refused", actor: "refused", outcome: "refused" }]);
     expect((await harness.request(`/${CODE}`)).status).toBe(302);
   });
 });
@@ -225,7 +227,7 @@ describe("a delete when storage fails", () => {
   it.each([
     ["the write", updatesBroken],
     ["the read", readsBroken],
-  ])("on %s, tells the Owner it wasn't deleted, offers to try again, and records it as failed", async (_, faults) => {
+  ])("on %s, tells the Owner it may not have been deleted, offers to try again, and records it as failed", async (_, faults) => {
     harness = await startHarness({ storageFaults: faults(), clock: () => new Date("2026-05-01T08:30:00Z") });
     await seedShortLink(harness, CODE, DESTINATION);
 
@@ -233,7 +235,7 @@ describe("a delete when storage fails", () => {
 
     expect(response.status).toBe(503);
     const page = await response.text();
-    expect(page).toContain('<p role="alert">The Short link could not be deleted. Try again.');
+    expect(page).toContain('<p role="alert">The Short link may not have been deleted. Try again.');
     expect(page).toContain(`<form method="post" action="${deletePath(CODE)}">`);
     expect(await ownerPage(harness)).toContain(`<tr data-short-code="${CODE}">`);
     expect(auditEvents(harness)).toEqual([
@@ -247,6 +249,17 @@ describe("a delete when storage fails", () => {
       },
     ]);
     expect(harness.logs.join("\n")).not.toContain("Secret-Token-123");
+  });
+
+  it("counts as a delete, and is recorded as one, when storage kept the write but its answer was lost", async () => {
+    harness = await startHarness({ storageFaults: deleteAnswersLost(), clock: () => new Date("2026-05-01T08:30:00Z") });
+    await seedShortLink(harness, CODE, DESTINATION);
+
+    const response = await confirmDelete(harness, CODE);
+
+    expect(response.status).toBe(303);
+    expect((await harness.request(`/${CODE}`)).status).toBe(404);
+    expect(auditEvents(harness)).toMatchObject([{ action: "short_link_deleted", outcome: "succeeded", shortCode: CODE }]);
   });
 
   it("answers 500 when it can't read the Short link to confirm, with no Destination in the logs", async () => {

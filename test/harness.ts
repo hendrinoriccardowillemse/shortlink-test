@@ -255,6 +255,23 @@ export function readsBroken(): StorageFaults {
   ];
 }
 
+/** Every delete's write reaches storage and is kept, but its answer is lost on the way back. */
+export function deleteAnswersLost(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "deleteAnswersLost",
+        sendRequest: async (request, next) => {
+          const response = await next(request);
+          if (request.method === "PUT") throw new RestError("socket hang up", { code: "ECONNRESET", request });
+          return response;
+        },
+      },
+    },
+  ];
+}
+
 /** Runs `act` once, after a delete has read the Short link and before its write reaches storage. */
 export function beforeDeleteWrite(act: () => Promise<unknown>): StorageFaults {
   let done = false;

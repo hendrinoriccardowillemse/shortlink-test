@@ -78,6 +78,16 @@ export function createLinkService({ linkStore, clock, generateShortCode, ownHost
     }
   };
 
+  // Storage can keep a delete and still lose the answer on the way back, so an error alone doesn't
+  // mean nothing was deleted: read the Short link again before saying so, here and in the audit log.
+  const wasDeletedAt = async (shortCode: string, deletedAt: Date) => {
+    try {
+      return (await linkStore.get(shortCode))?.deletedAt?.getTime() === deletedAt.getTime();
+    } catch {
+      return false;
+    }
+  };
+
   return {
     async create(input) {
       const check = checkDestination(input, ownHosts);
@@ -103,11 +113,13 @@ export function createLinkService({ linkStore, clock, generateShortCode, ownHost
       return link && isWorking(link) ? link : undefined;
     },
     async delete(shortCode) {
+      const deletedAt = clock();
       try {
-        return (await linkStore.markDeleted(shortCode, clock())) ? "deleted" : "not_found";
+        return (await linkStore.markDeleted(shortCode, deletedAt)) ? "deleted" : "not_found";
       } catch (error) {
+        if (await wasDeletedAt(shortCode, deletedAt)) return "deleted";
         log("short_link_not_deleted", errorFields(error));
-        return { failed: "The Short link could not be deleted. Try again." };
+        return { failed: "The Short link may not have been deleted. Try again." };
       }
     },
     list: () => linkStore.list(),
