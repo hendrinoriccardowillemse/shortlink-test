@@ -1,0 +1,17 @@
+metadata:
+  id: CKV2_SHORTLINK_1
+  name: Every container app has its built-in sign-in configured
+  category: IAM
+definition:
+  and:
+    - cond_type: filter
+      attribute: resource_type
+      operator: within
+      value:
+        - Microsoft.App/containerApps
+    - cond_type: connection
+      operator: exists
+      resource_types:
+        - Microsoft.App/containerApps
+      connected_resource_types:
+        - Microsoft.App/containerApps/authConfigs
