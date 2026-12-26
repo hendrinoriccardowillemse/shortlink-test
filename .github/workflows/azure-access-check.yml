@@ -1,0 +1,41 @@
+name: Azure access check
+
+# Proves the limits on the deploy identities (#11, AC8 and AC9) by trying to break them.
+# Started by hand: run it after scripts/setup-azure.sh changes any identity or role.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-access-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check ${{ matrix.environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Azure trusts only jobs bound to these environments; production waits for approval.
+    environment: ${{ matrix.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Try what is allowed and what must be refused
+        env:
+          TARGET: ${{ matrix.environment }}
+        run: bash scripts/check-azure-access.sh "$TARGET"
