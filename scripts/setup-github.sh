@@ -219,16 +219,56 @@ image_is_public() {
 # The tenant Microsoft uses for every personal account, so it identifies no one.
 PERSONAL_TENANT=9188040d-6c67-4c5b-b112-36a304b66dad
 
-# owner_object_id ID prints the object ID a sign-in will carry. Graph shows a personal
-# account's ID as 16 hex digits; the sign-in pads it to a GUID. Anything else is refused:
-# a full GUID of another shape belongs to a work directory, not the personal account.
+# Microsoft's own sign-in for command-line tools ("Microsoft Graph Command Line Tools").
+SIGN_IN_TOOL=14d82eec-204b-4c2f-b7e8-296a70dab67e
+PERSONAL_SIGN_IN=https://login.microsoftonline.com/consumers/oauth2/v2.0
+
+# json FIELD prints that text field of the flat JSON on stdin, or nothing. Plain sed, so the
+# script needs only gh and curl.
+json() { tr -d '\r\n' | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | sed 's#\\/#/#g'; }
+
+# token_claims prints the claims inside the ID token on stdin.
+token_claims() {
+  local part
+  part=$(cut -d. -f2 | tr '_-' '/+')
+  while (( ${#part} % 4 )); do part+="="; done
+  base64 -d <<<"$part"
+}
+
+# owner_object_id signs the Owner in and prints their object ID, exactly as the Owner page
+# will see it. Graph Explorer can't be used for this: for an account that also owns an
+# Azure subscription it shows the ID from that directory, which is a different one. The
+# sign-in asks for the profile only, and its token is dropped here.
 owner_object_id() {
-  local id="${1,,}"
-  id="${id//[[:space:]]/}"
-  id="${id#00000000-0000-0000-}"
-  id="${id//-/}"
-  [[ "$id" =~ ^[0-9a-f]{16}$ ]] || return 1
-  echo "00000000-0000-0000-${id:0:4}-${id:4}"
+  local start code answer error claims id deadline=$((SECONDS + 600))
+  start=$(curl -sS --max-time 20 "$PERSONAL_SIGN_IN/devicecode" \
+    --data-urlencode "client_id=$SIGN_IN_TOOL" --data-urlencode "scope=openid profile") || return 1
+  code=$(json device_code <<<"$start")
+  [[ -n "$code" ]] || return 1
+  {
+    step "Enter this code on the page that opens:  $BOLD$(json user_code <<<"$start")$RESET"
+    step "Sign in with the personal Microsoft account that will own the Short links."
+    step "It names the app 'Microsoft Graph Command Line Tools'. Accept, then come back."
+    open_url "$(json verification_uri <<<"$start")"
+    note "Waiting for you to sign in (10 minutes at most)."
+  } >&2
+  while (( SECONDS < deadline )); do
+    sleep 5
+    answer=$(curl -sS --max-time 20 "$PERSONAL_SIGN_IN/token" \
+      --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+      --data-urlencode "client_id=$SIGN_IN_TOOL" --data-urlencode "device_code=$code") || continue
+    error=$(json error <<<"$answer")
+    case "$error" in
+      authorization_pending | slow_down) continue ;;
+      "") break ;;
+      *) warn "Microsoft ended the sign-in: $error" >&2; return 1 ;;
+    esac
+  done
+  # Straight from Microsoft over HTTPS, so the token's signature needs no check.
+  claims=$(json id_token <<<"${answer:-}" | token_claims) || return 1
+  id=$(json oid <<<"$claims")
+  [[ "$(json tid <<<"$claims")" == "$PERSONAL_TENANT" && "$id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
+  echo "$id"
 }
 
 # set_environment_secret NAME VALUE ENVIRONMENT: the library's set_secret has no environments.
@@ -291,20 +331,14 @@ stage "The Owner's IDs"
 say "The Owner page lets in one Microsoft account: yours. This stores its ID on both"
 say "environments, as a secret so that the public workflow logs never show it (#12)."
 if confirm "Set or replace the Owner's IDs now?"; then
-  open_url "https://developer.microsoft.com/graph/graph-explorer"
-  step "Sign in with the personal Microsoft account that will own the Short links."
-  step "Run the query GET https://graph.microsoft.com/v1.0/me"
-  step "In the response, copy the value of \"id\": 16 letters and digits."
-  note "Don't paste it into an issue or a commit. It stays hidden here too."
-  OWNER_INPUT="" OWNER_ID=""
-  ask_secret OWNER_INPUT "Paste the id:" || true
-  if OWNER_ID=$(owner_object_id "$OWNER_INPUT"); then
+  if OWNER_ID=$(owner_object_id); then
+    say "Signed in. The ID is stored without being shown."
     for env in staging production; do
       set_environment_secret OWNER_OBJECT_ID "$OWNER_ID" "$env"
       set_var OWNER_TENANT_ID "$PERSONAL_TENANT" "$env"
     done
   else
-    warn "That isn't a personal account's ID, so nothing was set."
+    warn "The sign-in didn't give a personal account's ID, so nothing was set."
     SKIPPED+=("the Owner's IDs: re-run this script")
   fi
 else
