@@ -4,7 +4,7 @@ A small link shortener: you paste a long URL, get a short code, and the short li
 
 ## Development
 
-Needs Node.js 24 or later.
+Needs Node.js 26 or later.
 
 ```sh
 npm install
