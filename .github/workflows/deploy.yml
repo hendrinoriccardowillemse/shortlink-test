@@ -1,8 +1,8 @@
 name: Deploy
 
-# Runs the gates, then publishes the image they scanned. The staging and production
-# jobs arrive with infra/ in #13. They must declare `environment: staging` or
-# `environment: production`, and only they may ask for `id-token: write`.
+# Runs the gates, publishes the image they scanned, then deploys it to staging. Production
+# arrives in #15, with the forged-Owner smoke test it needs. Only a deploy job may ask for
+# `id-token: write`, and it must declare its GitHub environment.
 on:
   push:
     branches: [main]
@@ -48,3 +48,33 @@ jobs:
           digest="$(grep -m1 "^$image@" <<<"$digests")"
           echo "image=$digest" >> "$GITHUB_OUTPUT"
           echo "Published \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Azure trusts only jobs bound to this environment.
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Apply the infrastructure, deploy the image and smoke-test it
+        env:
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          CONTAINER_IMAGE: ${{ needs.publish.outputs.image }}
+          SIGN_IN_CLIENT_ID: ${{ vars.SIGN_IN_CLIENT_ID }}
+          # A secret only so that GitHub hides it: these logs are public.
+          OWNER_OBJECT_ID: ${{ secrets.OWNER_OBJECT_ID }}
+          OWNER_TENANT_ID: ${{ vars.OWNER_TENANT_ID }}
+        run: |
+          az bicep install --version v0.50.24
+          bash scripts/deploy-azure.sh staging

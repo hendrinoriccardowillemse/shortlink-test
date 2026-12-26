@@ -17,7 +17,7 @@ git config core.hooksPath .githooks   # once per clone, to turn the hook on
 
 ## Pipeline
 
-`.github/workflows/ci.yml` runs the gates on every push and pull request: quality, secrets, SAST, dependencies and the container image, plus an SBOM. The dependency gate blocks on moderate and above in production packages, and on high and above in all packages. On `main`, `.github/workflows/deploy.yml` runs the gates again and pushes the image they scanned to GitHub Container Registry.
+`.github/workflows/ci.yml` runs the gates on every push and pull request: quality, secrets, SAST, dependencies, infrastructure and the container image, plus an SBOM. The dependency gate blocks on moderate and above in production packages, and on high and above in all packages. On `main`, `.github/workflows/deploy.yml` runs the gates again, pushes the image they scanned to GitHub Container Registry, then deploys it to staging and smoke-tests it.
 
 `bash scripts/setup-github.sh` walks the repo owner through the GitHub settings the pipeline relies on. `bash scripts/setup-azure.sh` does the same for Azure and the Entra sign-in. Both are safe to re-run. After an Azure change, start the "Azure access check" workflow: it tries to break the limits on the deploy identities, and must pass.
 

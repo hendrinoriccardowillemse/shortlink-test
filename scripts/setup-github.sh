@@ -216,9 +216,35 @@ image_is_public() {
   curl -fsS -o /dev/null -H "Authorization: Bearer $token" "https://ghcr.io/v2/$name/tags/list" 2>/dev/null
 }
 
+# The tenant Microsoft uses for every personal account, so it identifies no one.
+PERSONAL_TENANT=9188040d-6c67-4c5b-b112-36a304b66dad
+
+# owner_object_id ID prints the object ID a sign-in will carry. Graph shows a personal
+# account's ID as 16 hex digits; the sign-in pads it to a GUID. Anything else is refused:
+# a full GUID of another shape belongs to a work directory, not the personal account.
+owner_object_id() {
+  local id="${1,,}"
+  id="${id//[[:space:]]/}"
+  id="${id#00000000-0000-0000-}"
+  id="${id//-/}"
+  [[ "$id" =~ ^[0-9a-f]{16}$ ]] || return 1
+  echo "00000000-0000-0000-${id:0:4}-${id:4}"
+}
+
+# set_environment_secret NAME VALUE ENVIRONMENT: the library's set_secret has no environments.
+set_environment_secret() {
+  if printf '%s' "$2" | gh secret set "$1" --env "$3" >/dev/null 2>&1; then
+    WRITTEN_SECRET+=("$1 ($3)")
+    say "Set the secret $1 on $3."
+  else
+    SKIPPED+=("the secret $1 on $3")
+    warn "GitHub refused the secret $1 on $3."
+  fi
+}
+
 run_wizard() {
 
-TOTAL_STAGES=4
+TOTAL_STAGES=5
 
 if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
   warn "Install the GitHub CLI and sign in first: gh auth login"
@@ -261,9 +287,34 @@ else
 fi
 pause
 
+stage "The Owner's IDs"
+say "The Owner page lets in one Microsoft account: yours. This stores its ID on both"
+say "environments, as a secret so that the public workflow logs never show it (#12)."
+if confirm "Set or replace the Owner's IDs now?"; then
+  open_url "https://developer.microsoft.com/graph/graph-explorer"
+  step "Sign in with the personal Microsoft account that will own the Short links."
+  step "Run the query GET https://graph.microsoft.com/v1.0/me"
+  step "In the response, copy the value of \"id\": 16 letters and digits."
+  note "Don't paste it into an issue or a commit. It stays hidden here too."
+  OWNER_INPUT="" OWNER_ID=""
+  ask_secret OWNER_INPUT "Paste the id:" || true
+  if OWNER_ID=$(owner_object_id "$OWNER_INPUT"); then
+    for env in staging production; do
+      set_environment_secret OWNER_OBJECT_ID "$OWNER_ID" "$env"
+      set_var OWNER_TENANT_ID "$PERSONAL_TENANT" "$env"
+    done
+  else
+    warn "That isn't a personal account's ID, so nothing was set."
+    SKIPPED+=("the Owner's IDs: re-run this script")
+  fi
+else
+  SKIPPED+=("the Owner's IDs, unless they are set already")
+fi
+pause
+
 stage "Protect main"
 say "Changes reach main only through a pull request whose gates all pass:"
-say "quality, secrets, sast, dependencies, container."
+say "quality, secrets, sast, dependencies, iac, container."
 say "No approving review is required. The rule applies to admins too, so you"
 say "can't push straight to main any more. Force pushes and deletion are blocked."
 warn "This replaces any protection main already has."
@@ -276,6 +327,7 @@ if confirm "Protect main on $REPO?"; then
    {"context": "secrets", "app_id": 15368},
    {"context": "sast", "app_id": 15368},
    {"context": "dependencies", "app_id": 15368},
+   {"context": "iac", "app_id": 15368},
    {"context": "container", "app_id": 15368}]},
  "enforce_admins": true,
  "required_pull_request_reviews": {"required_approving_review_count": 0},

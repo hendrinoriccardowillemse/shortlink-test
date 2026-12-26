@@ -80,6 +80,38 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm audit --audit-level=high
 
+  iac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BICEP_VERSION: v0.50.24
+      CHECKOV: bridgecrew/checkov:3.4.15@sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Bicep builds, for both environments
+        env:
+          # Dummy values: nothing here signs in to Azure.
+          CONTAINER_IMAGE: ghcr.io/example/example@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          SIGN_IN_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+          OWNER_OBJECT_ID: 00000000-0000-0000-0000-000000000000
+          OWNER_TENANT_ID: 00000000-0000-0000-0000-000000000000
+        run: |
+          az bicep install --version "$BICEP_VERSION"
+          for environment in staging production; do
+            az bicep build-params --file "infra/env/$environment.bicepparam" --stdout >/dev/null
+          done
+      - name: Checkov, with the sign-in checks (AC6)
+        run: >
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo -e PYTHONDONTWRITEBYTECODE=1
+          --entrypoint python "$CHECKOV" scripts/scan-infra.py
+      - name: The gate fails when the sign-in is weakened
+        if: ${{ !cancelled() }}
+        run: >
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo -e PYTHONDONTWRITEBYTECODE=1
+          --entrypoint python "$CHECKOV" scripts/scan-infra.py --self-test
+
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 20
