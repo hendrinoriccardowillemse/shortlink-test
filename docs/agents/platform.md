@@ -24,7 +24,7 @@ GitHub Actions, on GitHub-hosted Linux runners.
 
 - **Local:** `.env`, gitignored. `.env.example` is committed with dummy values.
 - **CI:** OIDC federation to Azure. No long-lived cloud keys in CI secrets.
-- **Runtime:** Azure Key Vault (Standard), read through a managed identity.
+- **Runtime:** none, so there is no Key Vault. The app reaches storage through its managed identity, and the sign-in has no client secret. If a secret is ever needed, it goes in Azure Key Vault (Standard), read through a managed identity.
 
 ## Infrastructure as code
 
@@ -35,7 +35,7 @@ Bicep in `infra/`.
 - `rg-shortlink-<env>`: the resource group. A policy allows only `southafricanorth`; production has a delete lock.
 - `id-shortlink-app-<env>`: the identity the app and the backup job run as. A deploy may give data roles to this identity only: Storage Table Data Contributor, Storage Table Data Reader and Storage Blob Data Contributor.
 - `id-shortlink-deploy-<env>`: the identity GitHub Actions deploys as. Its custom role, "Shortlink deployer", lists every action it may take; a new resource type needs a new action there and a re-run.
-- The sign-in registration has no client secret, so there is no Key Vault. Its client ID is the `SIGN_IN_CLIENT_ID` environment variable.
+- The sign-in registration's client ID is the `SIGN_IN_CLIENT_ID` environment variable.
 
 Name the container app `ca-shortlink-<env>`: the script looks it up to set the sign-in redirect URI, so re-run the script after an environment's first deploy.
 

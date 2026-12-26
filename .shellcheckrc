@@ -1,0 +1,3 @@
+# "$name[text]" inside a string is text, not an array, in the wizard library that
+# scripts/setup-*.sh share. That library is copied in and never edited by hand.
+disable=SC1087

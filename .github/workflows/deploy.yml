@@ -44,6 +44,7 @@ jobs:
           docker push "$image:$GITHUB_SHA"
           docker logout ghcr.io
           # Deploys use the digest, which can't be moved to another image as a tag can.
-          digest="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_SHA" | grep -m1 "^$image@")"
+          digests="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_SHA")"
+          digest="$(grep -m1 "^$image@" <<<"$digests")"
           echo "image=$digest" >> "$GITHUB_OUTPUT"
           echo "Published \`$digest\`" >> "$GITHUB_STEP_SUMMARY"

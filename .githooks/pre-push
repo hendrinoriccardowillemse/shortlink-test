@@ -1,4 +1,26 @@
 #!/bin/sh
-# Runs the repo's own check before anything leaves this machine. Turn on once per clone:
+# Runs before anything leaves this machine. Turn on once per clone:
 #   git config core.hooksPath .githooks
-exec npm run check
+#
+# Secrets first: this repo is public, so by the time CI finds one it has already leaked.
+
+zero=0000000000000000000000000000000000000000
+pushing=no
+
+# Git sends one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+while read -r _ sha _ _; do
+  [ "$sha" = "$zero" ] && continue # deleting a branch sends no commits
+  pushing=yes
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-push: gitleaks is not installed, so nothing was pushed." >&2
+    echo "Install it (Windows: winget install Gitleaks.Gitleaks), open a new terminal, and push again." >&2
+    exit 1
+  fi
+  # Only the commits no remote has yet.
+  if ! gitleaks git . --log-opts="$sha --not --remotes" --verbose --redact --no-banner; then
+    echo "pre-push: gitleaks stopped the push. Take the secret out of the commit itself, not in a later one." >&2
+    exit 1
+  fi
+done
+
+[ "$pushing" = no ] || exec npm run check
