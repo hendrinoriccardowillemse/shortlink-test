@@ -138,6 +138,31 @@ export async function openOwnerPage(harness: Harness, path = "/owner") {
   return { cookie, token };
 }
 
+/** What a request from one of the Owner page's forms carries; change or leave out parts to forge one. */
+export interface OwnerFormRequest {
+  fields: Record<string, string>;
+  cookie: string | null;
+  origin?: string | null;
+  principal?: Record<string, string>;
+}
+
+/** Posts one of the Owner page's forms the way the Owner's browser would. */
+export const postOwnerForm = (
+  harness: Harness,
+  path: string,
+  { fields, cookie, origin = ORIGIN, principal = signedInAsOwner() }: OwnerFormRequest,
+) =>
+  harness.request(path, {
+    method: "POST",
+    headers: {
+      ...principal,
+      "Content-Type": "application/x-www-form-urlencoded",
+      ...(origin !== null ? { Origin: origin } : {}),
+      ...(cookie !== null ? { Cookie: cookie } : {}),
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+
 export async function seedShortLink(
   harness: Harness,
   shortCode: string,
@@ -178,13 +203,13 @@ export function lostRaces(times: number): StorageFaults {
   ];
 }
 
-/** Every Click update fails, as if storage answered 503 Server Busy. */
-export function clickUpdatesBroken(): StorageFaults {
+/** Every update of a stored Short link (a Click or a delete) fails, as if storage answered 503 Server Busy. */
+export function updatesBroken(): StorageFaults {
   return [
     {
       position: "perCall",
       policy: {
-        name: "clickUpdatesBroken",
+        name: "updatesBroken",
         sendRequest: (request, next) => {
           if (isClickUpdate(request.method)) {
             return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));

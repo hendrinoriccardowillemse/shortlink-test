@@ -6,6 +6,7 @@ import {
   openOwnerPage,
   ORIGIN,
   OWNER,
+  postOwnerForm,
   PUBLIC_HOST,
   seedDeletedShortLink,
   seedShortLink,
@@ -30,21 +31,9 @@ interface CreateOptions {
 /** Posts the create form the way the Owner's browser would, with parts left out or changed on request. */
 async function create(h: Harness, destination: string, options: CreateOptions = {}) {
   const session = await openOwnerPage(h);
-  const origin = options.origin === undefined ? ORIGIN : options.origin;
-  const cookie = options.cookie === undefined ? session.cookie : options.cookie;
-  const token = options.token === undefined ? session.token : options.token;
-  const form = new URLSearchParams({ destination });
-  if (token !== null) form.set("csrf", token);
-  return h.request("/owner/links", {
-    method: "POST",
-    headers: {
-      ...signedInAsOwner(),
-      "Content-Type": "application/x-www-form-urlencoded",
-      ...(origin !== null ? { Origin: origin } : {}),
-      ...(cookie !== null ? { Cookie: cookie } : {}),
-    },
-    body: form.toString(),
-  });
+  const { origin, cookie = session.cookie, token = session.token } = options;
+  const fields = { destination, ...(token !== null ? { csrf: token } : {}) };
+  return postOwnerForm(h, "/owner/links", { fields, cookie, ...(origin !== undefined ? { origin } : {}) });
 }
 
 const ownerPage = async (h: Harness, path = "/owner") => (await h.request(path, { headers: signedInAsOwner() })).text();

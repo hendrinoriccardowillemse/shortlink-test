@@ -111,11 +111,12 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
       const link = entity && toStoredLink(entity);
       if (!link || !isWorking(link)) return false;
       try {
-        // Replace, not Merge: a merge would leave the Destination in place. The write is
+        // Replace, not Merge: a merge would leave the Destination in place. The Click total
+        // goes too (docs/agents/security.md, Retention). The write is
         // unconditional, so a run of Clicks can't hold a delete off; a Click under way holds the
         // old ETag, so it is refused and can't undo this.
         await table.updateEntity<LinkEntity>(
-          { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: link.clickTotal, createdAt: link.createdAt, deletedAt },
+          { partitionKey: shortCode, rowKey: ROW_KEY, clickTotal: 0, createdAt: link.createdAt, deletedAt },
           "Replace",
           { etag: "*" },
         );

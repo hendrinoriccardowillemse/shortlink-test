@@ -1,6 +1,7 @@
 // The Owner page, rendered on the server as plain HTML with no inline script or style.
 // Every value that came from outside is encoded for its context (SR3).
 import type { StoredLink } from "./linkStore.ts";
+import { isShortCode } from "./shortCode.ts";
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -21,7 +22,14 @@ const shortLinkUrl = (shortCode: string, publicHost: string) => `https://${publi
 const SIGN_OUT = "/.auth/logout";
 
 /** Where the Owner confirms deleting this Short link, and where confirming posts to. */
-export const deletePath = (shortCode: string) => `/owner/links/${shortCode}/delete`;
+const deletePath = (shortCode: string) => `/owner/links/${shortCode}/delete`;
+const DELETE_PATH = /^\/owner\/links\/([^/]+)\/delete$/;
+
+/** The Short code a delete path is for; undefined for any other path. */
+export const shortCodeToDelete = (path: string) => {
+  const shortCode = DELETE_PATH.exec(path)?.[1];
+  return shortCode !== undefined && isShortCode(shortCode) ? shortCode : undefined;
+};
 
 const csrfField = (csrfToken: string) => `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">`;
 

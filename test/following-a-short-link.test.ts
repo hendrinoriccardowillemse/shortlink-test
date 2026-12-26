@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clickTotalOf, clickUpdatesBroken, lostRaces, slowClickUpdates, seedShortLink, startHarness, type Harness } from "./harness.ts";
+import { clickTotalOf, updatesBroken, lostRaces, slowClickUpdates, seedShortLink, startHarness, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -93,7 +93,7 @@ describe("a Click that can't be counted", () => {
   });
 
   it("is dropped when storage fails, and the Visitor still reaches the Destination", async () => {
-    harness = await startHarness({ storageFaults: clickUpdatesBroken() });
+    harness = await startHarness({ storageFaults: updatesBroken() });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/secret-token");
 
     const response = await harness.request("/aB3x9Kq2");
@@ -115,7 +115,7 @@ describe("a Click that can't be counted", () => {
   });
 
   it("leaves no Destination or storage credential in the logs when it is dropped", async () => {
-    harness = await startHarness({ storageFaults: clickUpdatesBroken() });
+    harness = await startHarness({ storageFaults: updatesBroken() });
     await seedShortLink(harness, "aB3x9Kq2", "https://example.org/secret-token");
 
     await harness.request("/aB3x9Kq2");

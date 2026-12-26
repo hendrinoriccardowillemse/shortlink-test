@@ -24,8 +24,8 @@ export interface LinkStore {
   /** Adds one Click to the Click total. False if it could not be added (the Click is dropped). */
   addClick(shortCode: string): Promise<boolean>;
   /**
-   * Erases the Destination of a Short link that works and marks it deleted, keeping its Short code
-   * so it is never given out again. False if there is no such Short link, or it is already deleted.
+   * Erases the Destination and Click total of a Short link that works and marks it deleted, keeping
+   * its Short code so it is never given out again. False if there is no such Short link, or it is already deleted.
    */
   markDeleted(shortCode: string, deletedAt: Date): Promise<boolean>;
   /** Resolves when storage and the links table can be reached; rejects otherwise. */

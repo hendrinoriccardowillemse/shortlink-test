@@ -7,7 +7,14 @@ import { errorFields, stdoutLog, type Log } from "./log.ts";
 import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
 import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
 import { onlyValue, readForm } from "./form.ts";
-import { COPY_SCRIPT, COPY_SCRIPT_PATH, renderDeletePage, renderOwnerPage, type CreateProblem } from "./ownerPage.ts";
+import {
+  COPY_SCRIPT,
+  COPY_SCRIPT_PATH,
+  renderDeletePage,
+  renderOwnerPage,
+  shortCodeToDelete,
+  type CreateProblem,
+} from "./ownerPage.ts";
 import { send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
 
@@ -25,7 +32,6 @@ export interface AppDependencies {
 
 const OWNER_PAGE = "/owner";
 const OWNER_SHORT_LINKS = "/owner/links";
-const DELETE_SHORT_LINK = /^\/owner\/links\/([^/]+)\/delete$/;
 const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
 
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
@@ -84,8 +90,8 @@ export function createApp({
     if (path === OWNER_SHORT_LINKS) {
       return request.method === "POST" ? createShortLink(request, response) : sendMethodNotAllowed(response, "POST");
     }
-    const toDelete = DELETE_SHORT_LINK.exec(path)?.[1];
-    if (toDelete !== undefined && isShortCode(toDelete)) {
+    const toDelete = shortCodeToDelete(path);
+    if (toDelete !== undefined) {
       if (request.method === "POST") return deleteShortLink(toDelete, request, response);
       if (isGetOrHead(request)) return confirmDelete(toDelete, request, response);
       return sendMethodNotAllowed(response, "GET, HEAD, POST");
@@ -124,14 +130,14 @@ export function createApp({
     sendOwnerPage(response, status, { "Content-Type": HTML }, page);
   };
 
-  // A state-changing request must come from the Owner page itself (SR4): its Origin is this
+  // A state-changing request must come from one of the Owner page's own forms (SR4): its Origin is this
   // service's own, checked before the body is read, and its form carries the cookie's token.
   const refuseForgedRequest = (response: ServerResponse): undefined => {
     audit({ action: "owner_request_forged", actor: "Owner", outcome: "refused" });
     sendForbidden(response);
   };
 
-  /** The form of a request from the Owner page itself; undefined once any other has been refused. */
+  /** The form a request sent, if it is one of the Owner page's own; undefined once any other has been refused. */
   const readOwnerForm = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.headers.origin !== ownOrigin) return refuseForgedRequest(response);
     const body = await readForm(request);

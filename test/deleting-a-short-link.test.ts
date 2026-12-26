@@ -3,16 +3,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   auditEvents,
   beforeDeleteWrite,
-  clickUpdatesBroken,
   openOwnerPage,
   ORIGIN,
   OWNER,
+  postOwnerForm,
   readsBroken,
   seedDeletedShortLink,
   seedShortLink,
   signedInAs,
   signedInAsOwner,
   startHarness,
+  updatesBroken,
   type Harness,
 } from "./harness.ts";
 
@@ -36,19 +37,9 @@ interface DeleteOptions {
 /** Confirms a delete the way the Owner's browser would, with parts left out or changed on request. */
 async function confirmDelete(h: Harness, shortCode: string, options: DeleteOptions = {}) {
   const session = await openOwnerPage(h);
-  const origin = options.origin === undefined ? ORIGIN : options.origin;
-  const cookie = options.cookie === undefined ? session.cookie : options.cookie;
-  const token = options.token === undefined ? session.token : options.token;
-  return h.request(deletePath(shortCode), {
-    method: "POST",
-    headers: {
-      ...signedInAsOwner(),
-      "Content-Type": "application/x-www-form-urlencoded",
-      ...(origin !== null ? { Origin: origin } : {}),
-      ...(cookie !== null ? { Cookie: cookie } : {}),
-    },
-    body: new URLSearchParams(token !== null ? { csrf: token } : {}).toString(),
-  });
+  const { origin, cookie = session.cookie, token = session.token } = options;
+  const fields: Record<string, string> = token !== null ? { csrf: token } : {};
+  return postOwnerForm(h, deletePath(shortCode), { fields, cookie, ...(origin !== undefined ? { origin } : {}) });
 }
 
 const ownerPage = async (h: Harness) => (await h.request("/owner", { headers: signedInAsOwner() })).text();
@@ -90,7 +81,7 @@ describe("the Owner deletes a Short link", () => {
 });
 
 describe("a deleted Short link", () => {
-  it("keeps its Short code in storage, with the time it was deleted and no Destination", async () => {
+  it("keeps its Short code in storage, with the time it was deleted, and no Destination or Click total", async () => {
     harness = await startHarness({ clock: () => new Date("2026-05-01T08:30:00Z") });
     await seedShortLink(harness, CODE, DESTINATION, { clickTotal: 3 });
 
@@ -98,7 +89,7 @@ describe("a deleted Short link", () => {
 
     expect(await harness.linkStore.get(CODE)).toEqual({
       shortCode: CODE,
-      clickTotal: 3,
+      clickTotal: 0,
       createdAt: new Date("2026-01-01T00:00:00Z"),
       deletedAt: new Date("2026-05-01T08:30:00Z"),
     });
@@ -111,11 +102,8 @@ describe("a deleted Short link", () => {
     await confirmDelete(harness, CODE);
 
     const { cookie, token } = await openOwnerPage(harness);
-    const created = await harness.request("/owner/links", {
-      method: "POST",
-      headers: { ...signedInAsOwner(), Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ destination: "https://example.org/new", csrf: token }).toString(),
-    });
+    const fields = { destination: "https://example.org/new", csrf: token };
+    const created = await postOwnerForm(harness, "/owner/links", { fields, cookie });
 
     expect(created.headers.get("location")).toBe("/owner?created=Fresh001");
     expect((await harness.request(`/${CODE}`)).status).toBe(404);
@@ -188,13 +176,9 @@ describe("a delete that didn't come from the Owner page", () => {
     harness = await startHarness();
     await seedShortLink(harness, CODE, DESTINATION);
     const { cookie, token } = await openOwnerPage(harness);
-    const stranger = signedInAs({ objectId: "44444444-4444-4444-8444-444444444444", tenantId: OWNER.tenantId });
+    const principal = signedInAs({ objectId: "44444444-4444-4444-8444-444444444444", tenantId: OWNER.tenantId });
 
-    const response = await harness.request(deletePath(CODE), {
-      method: "POST",
-      headers: { ...stranger, Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ csrf: token }).toString(),
-    });
+    const response = await postOwnerForm(harness, deletePath(CODE), { fields: { csrf: token }, cookie, principal });
 
     expect(response.status).toBe(403);
     expect((await harness.request(`/${CODE}`)).status).toBe(302);
@@ -239,7 +223,7 @@ describe("deleting a Short code with no Short link that works", () => {
 
 describe("a delete when storage fails", () => {
   it.each([
-    ["the write", clickUpdatesBroken],
+    ["the write", updatesBroken],
     ["the read", readsBroken],
   ])("on %s, tells the Owner it wasn't deleted, offers to try again, and records it as failed", async (_, faults) => {
     harness = await startHarness({ storageFaults: faults(), clock: () => new Date("2026-05-01T08:30:00Z") });
