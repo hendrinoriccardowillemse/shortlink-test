@@ -15,4 +15,12 @@ npm run check   # all three; the pre-push hook runs this
 git config core.hooksPath .githooks   # once per clone, to turn the hook on
 ```
 
+## Pipeline
+
+`.github/workflows/ci.yml` runs the gates on every push and pull request: quality, secrets, SAST, dependencies and the container image, plus an SBOM. The dependency gate blocks on moderate and above in production packages, and on high and above in all packages. On `main`, `.github/workflows/deploy.yml` runs the gates again and pushes the image they scanned to GitHub Container Registry.
+
+`bash scripts/setup-github.sh` walks the repo owner through the GitHub settings the pipeline relies on. It is safe to re-run.
+
+## Configuration
+
 Configuration comes from the environment; see `.env.example`. None of it is secret: the app reaches Table Storage through its managed identity and holds no keys.

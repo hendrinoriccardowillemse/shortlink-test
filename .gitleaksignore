@@ -1,0 +1,5 @@
+# Each line accepts one finding, in one commit. Say why above it.
+
+# Azurite's built-in development key: published by Microsoft, shipped inside the azurite
+# package, and accepted only by the local storage emulator.
+5dc93cc09f0b68ed715e59a8222fb0b2bead1280:test/harness.ts:generic-api-key:15

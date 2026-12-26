@@ -1,0 +1,130 @@
+name: CI
+
+# Every push and every pull request runs every gate. A failing gate is fixed in the
+# code; a suppression needs a comment saying why.
+on:
+  push:
+  pull_request:
+  workflow_call: # deploy.yml runs the gates first
+    inputs:
+      save-image:
+        description: Keep the scanned image as an artifact, so the caller publishes that exact image
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        run: >
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --verbose --redact --no-banner
+
+  sast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: semgrep scan --config p/default --metrics=off --error
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Production packages (moderate and above)
+        run: npm audit --omit=dev --audit-level=moderate
+      # Development packages never reach the image, but they do run in CI.
+      - name: All packages (high and above)
+        if: ${{ !cancelled() }}
+        run: npm audit --audit-level=high
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: >
+          docker build
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          -t "shortlink:$GITHUB_SHA" .
+      - name: The image starts, as a non-root user
+        run: |
+          test "$(docker inspect --format '{{.Config.User}}' "shortlink:$GITHUB_SHA")" = node
+          docker run -d --name app \
+            -e STORAGE_TABLE_ENDPOINT=https://example.invalid \
+            -e LINKS_TABLE_NAME=links \
+            -e AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000 \
+            -e OWNER_OBJECT_ID=00000000-0000-0000-0000-000000000000 \
+            -e OWNER_TENANT_ID=00000000-0000-0000-0000-000000000000 \
+            -e PUBLIC_HOST=localhost \
+            "shortlink:$GITHUB_SHA"
+          for _ in $(seq 15); do
+            if docker logs app 2>&1 | grep listening; then exit 0; fi
+            sleep 1
+          done
+          docker logs app
+          exit 1
+      - name: Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: shortlink:${{ github.sha }}
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: shortlink:${{ github.sha }}
+          artifact-name: sbom.spdx.json
+      - name: Export the scanned image
+        if: ${{ inputs.save-image }}
+        run: docker save --output image.tar "shortlink:$GITHUB_SHA"
+      - name: Keep the scanned image
+        if: ${{ inputs.save-image }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+          if-no-files-found: error
