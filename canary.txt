@@ -1,0 +1,2 @@
+Fake key to test the secrets gate. Randomly generated; works nowhere.
+aws_access_key_id = AKIAV2BTA6JKPGRRL2SP
