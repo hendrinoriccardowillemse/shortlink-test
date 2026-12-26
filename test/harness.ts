@@ -65,6 +65,8 @@ export interface HarnessOptions {
   storageFaults?: StorageFaults;
   /** Point the app at a storage endpoint that refuses connections. */
   storageUnreachable?: boolean;
+  /** Other hosts the service answers on, besides PUBLIC_HOST. */
+  ownHostAliases?: string[];
 }
 
 export interface Harness {
@@ -99,6 +101,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
     owner: OWNER,
     publicHost: PUBLIC_HOST,
+    ...(options.ownHostAliases ? { ownHostAliases: options.ownHostAliases } : {}),
     log: (event, fields = {}) => logs.push(JSON.stringify({ event, ...fields })),
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -168,6 +171,22 @@ export function clickUpdatesBroken(): StorageFaults {
           if (isClickUpdate(request.method)) {
             return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
           }
+          return next(request);
+        },
+      },
+    },
+  ];
+}
+
+/** Every insert of a new Short link fails, as if storage answered 503 Server Busy. */
+export function insertsBroken(): StorageFaults {
+  return [
+    {
+      position: "perCall",
+      policy: {
+        name: "insertsBroken",
+        sendRequest: (request, next) => {
+          if (request.method === "POST") return Promise.reject(new RestError("Server Busy", { statusCode: 503, request }));
           return next(request);
         },
       },

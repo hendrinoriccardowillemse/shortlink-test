@@ -77,3 +77,23 @@ describe("starting the app", () => {
     expect(output).not.toContain("not-a-guid-value");
   });
 });
+
+describe("starting the app with aliases of its own host", () => {
+  it("listens when every alias is a host name", async () => {
+    const { output } = await startWith({
+      ...COMPLETE_SETTINGS,
+      PORT: await freePort(),
+      OWN_HOST_ALIASES: "app.niceriver-1234.southafricanorth.azurecontainerapps.io, other.example.test",
+    });
+
+    expect(output).toContain('"listening"');
+  });
+
+  it("names a malformed alias setting without echoing its value", async () => {
+    const { code, output } = await startWith({ ...COMPLETE_SETTINGS, OWN_HOST_ALIASES: "ok.example.test,https://bad-alias-value/" });
+
+    expect(code).toBe(1);
+    expect(output).toContain("OWN_HOST_ALIASES has an entry that is not a host name");
+    expect(output).not.toContain("bad-alias-value");
+  });
+});
