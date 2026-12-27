@@ -13,6 +13,8 @@ export const LOG_FIELD_NAMES = [
   "actor",
   "outcome",
   "shortCode",
+  "directive",
+  "reports",
   "time",
 ] as const;
 

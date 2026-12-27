@@ -15,14 +15,24 @@ import {
   shortCodeToDelete,
   type CreateProblem,
 } from "./ownerPage.ts";
+import { createRateLimiter } from "./rateLimiter.ts";
 import { send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
+
+/** How many requests one client may make in a minute, for each kind of request. */
+export interface Budgets {
+  /** Every GET or HEAD for a Short link, whether or not its Short code exists. */
+  clicks: number;
+  /** Every request under the Owner page, signed in or not. */
+  ownerPage: number;
+}
 
 export interface AppDependencies {
   linkStore: LinkStore;
   clock: Clock;
   generateShortCode: () => string;
   owner: OwnerIdentity;
+  budgets: Budgets;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
   /** Other hosts that reach the service, which no Destination may be on either. */
@@ -42,6 +52,9 @@ const NOT_FOUND_PAGE = `<!DOCTYPE html>
 </html>
 `;
 
+// Shorter than the 5 seconds between the platform's readiness probes, so each probe gets a fresh check.
+const HEALTH_CHECK_REUSED_MS = 3_000;
+
 const HTML = "text/html; charset=utf-8";
 const TEXT = "text/plain; charset=utf-8";
 const SCRIPT = "text/javascript; charset=utf-8";
@@ -55,32 +68,61 @@ const sendForbidden = (response: ServerResponse) => send(response, 403, { "Conte
 const sendMethodNotAllowed = (response: ServerResponse, allow = "GET, HEAD") =>
   send(response, 405, { Allow: allow, "Content-Type": TEXT }, "Method not allowed.\n");
 
+const sendTooManyRequests = (response: ServerResponse, retryAfterSeconds: number) =>
+  send(
+    response,
+    429,
+    { "Content-Type": TEXT, "Retry-After": String(retryAfterSeconds) },
+    `Too many requests. Wait a minute, then try again.\n`,
+  );
+
 export function createApp({
   linkStore,
   clock,
   generateShortCode,
   owner,
+  budgets,
   publicHost,
   ownHostAliases = [],
   log = stdoutLog,
 }: AppDependencies) {
   const links = createLinkService({ linkStore, clock, generateShortCode, ownHosts: [publicHost, ...ownHostAliases], log });
   const audit = createAudit(log, clock);
+  const limitClicks = createRateLimiter({ perMinute: budgets.clicks, clock });
+  const limitOwnerPage = createRateLimiter({ perMinute: budgets.ownerPage, clock });
   const ownOrigin = `https://${publicHost}`;
 
-  const health = async (response: ServerResponse) => {
-    let healthy = true;
+  const checkStorage = async () => {
     try {
       await linkStore.ping();
+      return true;
     } catch (error) {
-      healthy = false;
       log("health_check_failed", errorFields(error));
+      return false;
     }
+  };
+
+  // /health has no budget, so the platform's probes are never refused. Instead every request within a
+  // few seconds shares one storage check, however many clients ask. A check ages from its start, so one
+  // that storage never answers is replaced too.
+  let lastCheck: { startedAt: number; healthy: Promise<boolean> } | undefined;
+  const health = async (response: ServerResponse) => {
+    const now = clock().getTime();
+    if (!lastCheck || now < lastCheck.startedAt || now >= lastCheck.startedAt + HEALTH_CHECK_REUSED_MS) {
+      lastCheck = { startedAt: now, healthy: checkStorage() };
+    }
+    const healthy = await lastCheck.healthy;
     send(response, healthy ? 200 : 503, { "Content-Type": TEXT }, healthy ? "ok\n" : "unavailable\n");
   };
 
-  // Every route under the Owner page passes the Owner gate first.
+  // Every route under the Owner page passes its budget, then the Owner gate, first.
   const ownerPage = async (path: string, query: string, request: IncomingMessage, response: ServerResponse) => {
+    const budget = limitOwnerPage(request.headers);
+    if (!budget.allowed) {
+      // Once per client and window, so a flood can't run up the audit log.
+      if (budget.firstRefusal) audit({ action: "owner_page_rate_limited", actor: "refused", outcome: "refused" });
+      return sendTooManyRequests(response, budget.retryAfterSeconds);
+    }
     const decision = checkOwner(request.headers, owner);
     if (decision === "not_signed_in") return send(response, 302, { Location: SIGN_IN });
     if (decision === "refused") {
@@ -198,10 +240,13 @@ export function createApp({
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     // Only the path is used as a path; never parse it as a URL, so `//host/...` can't be read as a host.
     const [path = "/", query = ""] = (request.url ?? "/").split(/\?(.*)/s, 2);
-    // The Owner gate comes before anything else under its prefix, every method included.
+    // The Owner page's budget and gate come before anything else under its prefix, every method included.
     if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, query, request, response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === "/health") return health(response);
+    // HEAD and unknown Short codes count too, or a client could probe for Short codes without limit.
+    const budget = limitClicks(request.headers);
+    if (!budget.allowed) return sendTooManyRequests(response, budget.retryAfterSeconds);
     const shortCode = path.slice(1);
     // Only a GET sends a Visitor on, so only a GET is a Click; HEAD is a preview.
     const destination = !isShortCode(shortCode)

@@ -7,24 +7,28 @@ import type { Log } from "./log.ts";
 
 export const AUDIT_EVENT = "audit";
 
-export type AuditAction = "owner_page_refused" | "owner_request_forged" | "short_link_created" | "short_link_deleted";
+export type AuditAction =
+  | "csp_violation_reported"
+  | "owner_page_refused"
+  | "owner_page_rate_limited"
+  | "owner_request_forged"
+  | "short_link_created"
+  | "short_link_deleted";
 
 export interface AuditEvent {
   action: AuditAction;
-  actor: "Owner" | "refused";
-  outcome: "refused" | "succeeded" | "rejected" | "failed";
+  /** Missing where there is none to name: a CSP report comes from any browser. */
+  actor?: "Owner" | "refused";
+  outcome: "refused" | "succeeded" | "rejected" | "failed" | "reported";
   shortCode?: string;
+  /** The CSP directive that was violated, from a fixed list, and how many reports in one request named it. */
+  directive?: string;
+  reports?: number;
 }
 
 export type Audit = (event: AuditEvent) => void;
 
 export const createAudit =
   (log: Log, clock: Clock): Audit =>
-  ({ action, actor, outcome, shortCode }) =>
-    log(AUDIT_EVENT, {
-      action,
-      actor,
-      outcome,
-      ...(shortCode !== undefined ? { shortCode } : {}),
-      time: clock().toISOString(),
-    });
+  (event) =>
+    log(AUDIT_EVENT, { ...event, time: clock().toISOString() });
