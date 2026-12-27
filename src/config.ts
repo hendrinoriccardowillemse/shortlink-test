@@ -1,4 +1,5 @@
 // All configuration comes from the environment, and none of it is secret.
+import type { Budgets } from "./app.ts";
 import type { OwnerIdentity } from "./ownerGate.ts";
 
 export interface Config {
@@ -9,6 +10,8 @@ export interface Config {
   managedIdentityClientId: string;
   /** The Owner's object ID and tenant ID: the only principal the Owner gate lets in. */
   owner: OwnerIdentity;
+  /** How many requests one client may make in a minute. */
+  budgets: Budgets;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
   /** Other hosts that reach the service, such as the platform's default one; no Destination may be on them either. */
@@ -20,12 +23,22 @@ const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z
 
 const TABLE_NAME = /^[A-Za-z][A-Za-z0-9]{2,62}$/;
 
+const BUDGET = /^([1-9]\d{0,4}|100000)$/;
+
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const problems: string[] = [];
   const required = (name: string) => {
     const value = env[name]?.trim();
     if (!value) problems.push(`${name} is not set`);
     return value ?? "";
+  };
+
+  // Optional, but a value that is set must be a real limit: the app never runs without one.
+  const budget = (name: string, otherwise: number) => {
+    const value = env[name];
+    if (value === undefined) return otherwise;
+    if (!BUDGET.test(value)) problems.push(`${name} is not a whole number from 1 to 100000`);
+    return Number(value);
   };
 
   const tableEndpoint = required("STORAGE_TABLE_ENDPOINT");
@@ -35,6 +48,10 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const ownerTenantId = required("OWNER_TENANT_ID");
   const publicHost = required("PUBLIC_HOST");
   const port = Number(env.PORT ?? "8080");
+  const budgets = {
+    clicks: budget("CLICKS_PER_MINUTE", 120),
+    ownerPage: budget("OWNER_PAGE_REQUESTS_PER_MINUTE", 30),
+  };
   // Optional: a comma-separated list.
   const ownHostAliases = (env.OWN_HOST_ALIASES ?? "")
     .split(",")
@@ -59,6 +76,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     tableName,
     managedIdentityClientId,
     owner: { objectId: ownerObjectId, tenantId: ownerTenantId },
+    budgets,
     publicHost: publicHost.toLowerCase(),
     ownHostAliases: ownHostAliases.map((host) => host.toLowerCase()),
   };

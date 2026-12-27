@@ -25,6 +25,7 @@ const server = createApp({
   clock: systemClock,
   generateShortCode,
   owner: config.owner,
+  budgets: config.budgets,
   publicHost: config.publicHost,
   ownHostAliases: config.ownHostAliases,
   log: stdoutLog,
