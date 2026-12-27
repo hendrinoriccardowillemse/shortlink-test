@@ -14,15 +14,16 @@ RUN npm run build
 FROM base AS production-packages
 RUN npm ci --omit=dev --ignore-scripts
 
-FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
-# The app needs only the node binary. Package managers would be extra attack surface.
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-  /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
-ENV NODE_ENV=production
+# Node.js and the system files it needs, with no shell or package manager: less to download when the
+# app starts from zero, and less for an attacker to use. "nonroot" runs as user 65532.
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
+ENV NODE_ENV=production PATH=/nodejs/bin:/usr/bin:/bin
 WORKDIR /app
 COPY package.json ./
 COPY --from=production-packages /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-USER node
+USER 65532
 EXPOSE 8080
+# The base image's own entrypoint is node. Cleared, so that the backup job can name its command in full.
+ENTRYPOINT []
 CMD ["node", "dist/main.js"]

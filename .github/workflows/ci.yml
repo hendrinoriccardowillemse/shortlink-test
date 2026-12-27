@@ -130,7 +130,7 @@ jobs:
           -t "shortlink:$GITHUB_SHA" .
       - name: The image starts, as a non-root user
         run: |
-          test "$(docker inspect --format '{{.Config.User}}' "shortlink:$GITHUB_SHA")" = node
+          test "$(docker inspect --format '{{.Config.User}}' "shortlink:$GITHUB_SHA")" = 65532
           docker run -d --name app \
             -e STORAGE_TABLE_ENDPOINT=https://example.invalid \
             -e LINKS_TABLE_NAME=links \
@@ -145,6 +145,11 @@ jobs:
           done
           docker logs app
           exit 1
+      - name: The backup job starts from the same image
+        run: |
+          docker run --rm "shortlink:$GITHUB_SHA" node dist/backup.js >backup.log 2>&1 && exit 1
+          cat backup.log
+          grep -q '"event":"startup_failed"' backup.log
       - name: Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
