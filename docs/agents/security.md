@@ -66,4 +66,6 @@ Risks accepted during `threat-model`, each with its ADR:
 
 - T7: a distributed flood can take Short links offline, because there is no fixed-fee edge protection and the replica cap limits the bill, though not to R100. See `docs/adr/0002-accept-flood-downtime-over-unbounded-cost.md`.
 - Storage keeps a public endpoint, reachable by identity only, instead of a private endpoint. See `docs/adr/0001-storage-public-endpoint-identity-only.md`.
+- SR10: anyone can post CSP reports, so somebody who keeps posting them keeps the alert on CSP violations firing, and a real one then sends no email of its own. After such an email, read the audit events themselves (`docs/agents/platform.md`, Telemetry): each names the directives that were violated. At most 30 a minute are kept, and `unaudited` on the next one says how many violations were left out.
+- SR10: nothing emails the Owner when a backup fails, is empty or never ran, because Azure charges for the alert that would. The Owner checks by hand (`README.md`, Backup job).
 - SR4, amended: the anti-CSRF token is tied to the browser for at most 8 hours, not to the sign-in session, so it can outlive a sign-out in the same browser. See `docs/adr/0003-csrf-token-tied-to-browser-not-sign-in-session.md`.
