@@ -11,7 +11,8 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-07-01' = {
     sku: {
       name: 'PerGB2018'
     }
-    // docs/agents/security.md, Retention. #14 gives the audit table its 1 year.
+    // docs/agents/security.md, Retention. #14 sets it per table: 1 year for AppEvents, the audit
+    // table, and 30 days for the other App* tables, which otherwise keep 90.
     retentionInDays: 30
     features: {
       // Entra ID only: logs arrive through diagnostic settings, so nothing needs the key.
@@ -22,8 +23,8 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-07-01' = {
   }
 }
 
-// Nothing sends to this yet. #8 adds the telemetry, and with key-based ingestion off, the
-// app identity then needs "Monitoring Metrics Publisher" here.
+// With key-based ingestion off, the app sends as its identity, which needs "Monitoring Metrics
+// Publisher". scripts/setup-azure.sh grants it, because a deploy may grant only the data roles.
 resource insights 'Microsoft.Insights/components@2020-02-02' = {
   name: 'appi-shortlink-${environment}'
   location: location
@@ -39,3 +40,4 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
 }
 
 output workspaceId string = workspace.id
+output telemetryConnectionString string = insights.properties.ConnectionString

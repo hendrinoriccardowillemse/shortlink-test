@@ -35,6 +35,8 @@ Without accounts, no one can prove a link is theirs to delete it, so links would
 ## Telemetry
 
 - None third-party. Azure Monitor and Application Insights run in this subscription and region. Application Insights keeps its default of not storing client IP addresses.
+- The app filters telemetry by allowlist before it is sent. A span never holds a Short code, because with a time it would be a record of a Click. See `docs/agents/platform.md`, Telemetry.
+- The Azure Monitor exporter's reports about itself, which go to Microsoft in another region, are turned off. It still asks a Microsoft address outside the region for its settings about once an hour; that request holds nothing about the app or its users.
 
 ## Compliance regimes
 

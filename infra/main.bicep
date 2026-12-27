@@ -68,6 +68,7 @@ module app 'modules/app.bicep' = {
     tableEndpoint: storage.outputs.tableEndpoint
     linksTableName: storage.outputs.linksTableName
     workspaceId: monitoring.outputs.workspaceId
+    telemetryConnectionString: monitoring.outputs.telemetryConnectionString
     signInClientId: signInClientId
     ownerObjectId: ownerObjectId
     ownerTenantId: ownerTenantId

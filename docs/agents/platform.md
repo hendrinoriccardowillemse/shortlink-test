@@ -35,11 +35,30 @@ Scan it with `python scripts/scan-infra.py`, never a bare `checkov`, which exits
 `scripts/setup-azure.sh` creates what the deploy identities cannot, so Bicep refers to these as existing and never creates them. `<env>` is `staging` or `production`:
 
 - `rg-shortlink-<env>`: the resource group. A policy allows only `southafricanorth`; production has a delete lock.
-- `id-shortlink-app-<env>`: the identity the app and the backup job run as. A deploy may give data roles to this identity only: Storage Table Data Contributor, Storage Table Data Reader and Storage Blob Data Contributor.
+- `id-shortlink-app-<env>`: the identity the app and the backup job run as. A deploy may give data roles to this identity only: Storage Table Data Contributor, Storage Table Data Reader and Storage Blob Data Contributor. The script itself gives it Monitoring Metrics Publisher, so the app can send telemetry.
 - `id-shortlink-deploy-<env>`: the identity GitHub Actions deploys as. Its custom role, "Shortlink deployer", lists every action it may take; a new resource type needs a new action there and a re-run.
 - The sign-in registration's client ID is the `SIGN_IN_CLIENT_ID` environment variable.
 
 Name the container app `ca-shortlink-<env>`: the script looks it up to set the sign-in redirect URI, so re-run the script after an environment's first deploy.
+
+## Telemetry
+
+The app sends logs, traces and audit events to Application Insights as its managed identity (`src/telemetry.ts`, `src/azureMonitor.ts`). `src/telemetryFilter.ts` lists what may leave and drops everything else, so a new span attribute or log field reaches Azure only once it is added there or in `src/log.ts`.
+
+| What | Table | Keep |
+| --- | --- | --- |
+| Audit events, and nothing else | `AppEvents` | 1 year |
+| Ordinary logs | `AppTraces` | 30 days |
+| Requests | `AppRequests` | 30 days |
+| Calls to storage | `AppDependencies` | 30 days |
+| Everything the app writes to stdout, audit events included | `ContainerAppConsoleLogs` | 30 days |
+
+- The `App*` tables keep data for 90 days unless told otherwise, whatever the workspace's own setting, but each takes its own ([retention](https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure)). So set all four: `AppEvents` to 365 days, the others to 30.
+- An `AppEvents` row's `Name` is the audit action, for example `csp_violation_reported`. Its `Properties` hold `action`, `actor`, `outcome`, `shortCode`, `time`, `directive` and `reports`, each only where it applies. `OperationId` is the trace ID of the request.
+- The query for a CSP violation alert: `AppEvents | where Name == "csp_violation_reported"`. Anyone can post a report, so one is a reason to look, not proof.
+- Each audit event is in two tables: `AppEvents`, and for 30 days `ContainerAppConsoleLogs`. The second is the copy of last resort if Application Insights is down or refuses the app.
+- `telemetry_export_failed` in `ContainerAppConsoleLogs` means Application Insights did not take a batch. A `statusCode` of 401 or 403 means the app identity lacks its role.
+- At most about 1 request a second is traced, so a flood can't run up the bill. `ItemCount` in `AppRequests` says how many requests a row stands for: sum it, don't count rows. Logs and audit events are never sampled. `/health` is not traced.
 
 ## Cost
 
