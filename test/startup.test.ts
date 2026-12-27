@@ -125,7 +125,8 @@ describe.concurrent("starting the app with rate-limit budgets", () => {
         expect(output).toContain(`${name} is not a whole number from 1 to 100000`);
       }
     },
-    30_000,
+    // One start for each of the 7 values.
+    120_000,
   );
 });
 
