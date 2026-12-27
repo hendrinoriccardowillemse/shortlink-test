@@ -16,6 +16,8 @@ Azure, `southafricanorth` (Johannesburg). Data stays in South Africa. If a free 
 
 `staging` and `production` are GitHub environments. "Prevent self-review" stays off: the owner is the only reviewer, so turning it on would block every production deploy. Staging scales to zero when idle (see Cost).
 
+Production gets the image digest that just passed staging's smoke tests. Each environment also needs `SMOKE_TEST_SHORT_CODE`, a variable the Owner sets by hand after its first deploy; without it the deploy fails. The steps, and why a first deploy always fails, are in `README.md` under Pipeline.
+
 ## CI/CD host
 
 GitHub Actions, on GitHub-hosted Linux runners.

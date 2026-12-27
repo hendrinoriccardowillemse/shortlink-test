@@ -1,18 +1,18 @@
 name: Deploy
 
-# Runs the gates, publishes the image they scanned, then deploys it to staging. Production
-# arrives in #15, with the forged-Owner smoke test it needs. Only a deploy job may ask for
-# `id-token: write`, and it must declare its GitHub environment.
+# Runs the gates, publishes the image they scanned, deploys it to staging, then, once staging
+# has passed its smoke tests and the Owner approves, deploys the same image to production.
+# Only a deploy job may ask for `id-token: write`, and it must declare its GitHub environment.
+#
+# Concurrency is per deploy job, not for the whole workflow: a run waiting for the Owner's
+# approval (up to 30 days) would otherwise hold up every later staging deploy. A deploy is
+# never cancelled half-way. If several wait for one environment, GitHub keeps only the newest.
 on:
   push:
     branches: [main]
 
 permissions:
   contents: read
-
-concurrency:
-  group: deploy
-  cancel-in-progress: false
 
 jobs:
   gates:
@@ -55,10 +55,16 @@ jobs:
     timeout-minutes: 30
     # Azure trusts only jobs bound to this environment.
     environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
-    steps:
+    env:
+      TARGET: staging
+    # Production runs these same steps. Variables and secrets come from the job's own environment.
+    steps: &deploy-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -77,6 +83,24 @@ jobs:
           OWNER_TENANT_ID: ${{ vars.OWNER_TENANT_ID }}
           # A secret for the same reason.
           OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+          # The Owner sets this by hand; without it the deploy fails (README.md).
+          SMOKE_TEST_SHORT_CODE: ${{ vars.SMOKE_TEST_SHORT_CODE }}
         run: |
           az bicep install --version v0.50.24
-          bash scripts/deploy-azure.sh staging
+          bash scripts/deploy-azure.sh "$TARGET"
+
+  deploy-production:
+    needs: [publish, deploy-staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # GitHub starts this job only after the Owner, its required reviewer, approves.
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: production
+    steps: *deploy-steps

@@ -2,8 +2,13 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OWNER, PUBLIC_HOST } from "./harness.ts";
+
+// Each test starts a real process, which loads the Azure SDKs. A few at a time keeps the file short, and
+// the deadline only catches a hang: on a busy machine a healthy start can take over 10 seconds.
+const START_DEADLINE_MS = 30_000;
+vi.setConfig({ maxConcurrency: 3, testTimeout: START_DEADLINE_MS + 10_000 });
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -33,7 +38,7 @@ const startWith = (settings: Record<string, string>) =>
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`the app did not exit; it wrote: ${output}`));
-    }, 10_000);
+    }, START_DEADLINE_MS);
     child.on("exit", (code) => {
       clearTimeout(timer);
       resolve({ code, output });
@@ -49,7 +54,7 @@ const freePort = () =>
     });
   });
 
-describe("starting the app", () => {
+describe.concurrent("starting the app", () => {
   it("listens when every setting is there", async () => {
     const { output } = await startWith({ ...COMPLETE_SETTINGS, PORT: await freePort() });
 
@@ -78,7 +83,7 @@ describe("starting the app", () => {
   });
 });
 
-describe("starting the app with aliases of its own host", () => {
+describe.concurrent("starting the app with aliases of its own host", () => {
   it("listens when every alias is a host name", async () => {
     const { output } = await startWith({
       ...COMPLETE_SETTINGS,
@@ -98,7 +103,7 @@ describe("starting the app with aliases of its own host", () => {
   });
 });
 
-describe("starting the app with rate-limit budgets", () => {
+describe.concurrent("starting the app with rate-limit budgets", () => {
   it("listens when both are whole numbers", async () => {
     const { output } = await startWith({
       ...COMPLETE_SETTINGS,
@@ -124,7 +129,7 @@ describe("starting the app with rate-limit budgets", () => {
   );
 });
 
-describe("starting the app with Application Insights", () => {
+describe.concurrent("starting the app with Application Insights", () => {
   const KEY = "InstrumentationKey=44444444-4444-4444-8444-444444444444";
 
   it("listens, and still writes its logs to stdout", async () => {

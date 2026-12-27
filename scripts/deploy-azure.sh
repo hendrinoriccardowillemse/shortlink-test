@@ -6,7 +6,8 @@
 #
 #   deploy-azure.sh staging|production
 #
-# Needs AZURE_RESOURCE_GROUP, and the settings infra/env/<environment>.bicepparam reads.
+# Needs AZURE_RESOURCE_GROUP, and the settings infra/env/<environment>.bicepparam and
+# smoke-test.sh read. A failed smoke test fails the deploy, but the new version stays live.
 # IDs are cut from Azure's messages, because this repo's logs are public.
 
 set -euo pipefail
