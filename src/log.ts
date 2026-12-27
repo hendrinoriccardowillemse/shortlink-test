@@ -1,29 +1,31 @@
 // Structured JSON logs on stdout. Callers pass only named, non-personal fields:
 // never a Destination, a client address, a header, or a raw error (storage errors
 // carry the request's headers, including its authorization).
-// The names are listed so that a new one is a decision: telemetryFilter.ts drops any other.
-export const LOG_FIELD_NAMES = [
-  "reason",
-  "errorName",
-  "statusCode",
-  "attempt",
-  "port",
+// The names are listed so that a new one is a decision: telemetryFilter.ts needs a rule for each, and drops any other.
+type LogFieldName =
+  | "reason"
+  | "errorName"
+  | "statusCode"
+  | "attempt"
+  | "port"
   // The backup job.
-  "backup",
-  "rows",
-  "malformedRows",
-  "restoredRows",
+  | "backup"
+  | "rows"
+  | "malformedRows"
+  | "restoredRows"
+  | "deletedSince"
+  | "notInBackup"
   // Audit events.
-  "action",
-  "actor",
-  "outcome",
-  "shortCode",
-  "directive",
-  "reports",
-  "time",
-] as const;
+  | "action"
+  | "actor"
+  | "outcome"
+  | "shortCode"
+  | "directives"
+  | "reports"
+  | "unaudited"
+  | "time";
 
-export type LogFields = { [Name in (typeof LOG_FIELD_NAMES)[number]]?: string | number | boolean };
+export type LogFields = { [Name in LogFieldName]?: string | number | boolean };
 
 export type Log = (event: string, fields?: LogFields) => void;
 

@@ -7,6 +7,10 @@ import { isShortCode } from "./shortCode.ts";
 const FORMAT = "shortlink-backup";
 const VERSION = 1;
 
+const BACKUP_NAME = /^links-\d{4}-\d{2}-\d{2}\.jsonl$/;
+export const isBackupName = (text: string) => BACKUP_NAME.test(text);
+export const backupNameFor = (date: Date) => `links-${date.toISOString().slice(0, 10)}.jsonl`;
+
 /** A failure whose message is safe to log: it never carries anything read from storage or typed in. */
 export class BackupError extends Error {
   override name = "BackupError";

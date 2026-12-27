@@ -1,7 +1,7 @@
 // The Owner page, rendered on the server as plain HTML with no inline script or style.
 // Every value that came from outside is encoded for its context (SR3).
 import type { StoredLink } from "./linkStore.ts";
-import { isShortCode } from "./shortCode.ts";
+import { COPY_SCRIPT_PATH, deletePath, OWNER_PAGE_PATH, OWNER_SHORT_LINKS_PATH } from "./routes.ts";
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -20,16 +20,6 @@ const shortLinkUrl = (shortCode: string, publicHost: string) => `https://${publi
 // The platform's own sign-out: it ends the sign-in session and shows its own signed-out page. Going
 // back to the Owner page instead would start signing in again at once.
 const SIGN_OUT = "/.auth/logout";
-
-/** Where the Owner confirms deleting this Short link, and where confirming posts to. */
-const deletePath = (shortCode: string) => `/owner/links/${shortCode}/delete`;
-const DELETE_PATH = /^\/owner\/links\/([^/]+)\/delete$/;
-
-/** The Short code a delete path is for; undefined for any other path. */
-export const shortCodeToDelete = (path: string) => {
-  const shortCode = DELETE_PATH.exec(path)?.[1];
-  return shortCode !== undefined && isShortCode(shortCode) ? shortCode : undefined;
-};
 
 const csrfField = (csrfToken: string) => `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">`;
 
@@ -59,7 +49,6 @@ export const COPY_SCRIPT = `document.addEventListener("click", (event) => {
   );
 });
 `;
-export const COPY_SCRIPT_PATH = "/owner/copy.js";
 
 export interface OwnerPageView {
   shortLinks: StoredLink[];
@@ -86,7 +75,7 @@ const createdPanel = (shortCode: string, publicHost: string) => {
 </output>`;
 };
 
-const createForm = (csrfToken: string, problem?: CreateProblem) => `<form method="post" action="/owner/links">
+const createForm = (csrfToken: string, problem?: CreateProblem) => `<form method="post" action="${OWNER_SHORT_LINKS_PATH}">
 ${problem ? `<p role="alert">${escapeHtml(problem.reason)}</p>\n` : ""}
 ${csrfField(csrfToken)}
 <label for="destination">Destination</label>
@@ -117,7 +106,7 @@ ${destination !== undefined ? `<p>Destination: ${destinationHtml(destination)}</
 ${csrfField(csrfToken)}
 <button type="submit">Delete</button>
 </form>
-<p><a href="/owner">Keep it</a></p>
+<p><a href="${OWNER_PAGE_PATH}">Keep it</a></p>
 </body>
 </html>
 `;
