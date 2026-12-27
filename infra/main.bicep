@@ -29,9 +29,6 @@ param ownerTenantId string
 @secure()
 param ownerEmail string
 
-@description('Turns on a log alert with a fixed fee of about R9 a month. Record the approval in docs/agents/platform.md first.')
-param paidLogAlert bool = false
-
 var tags = {
   app: 'shortlink'
   environment: environment
@@ -101,6 +98,7 @@ module backup 'modules/backup.bicep' = {
     linksTableName: storage.outputs.linksTableName
     blobEndpoint: storage.outputs.blobEndpoint
     backupContainerName: storage.outputs.backupContainerName
+    telemetryConnectionString: monitoring.outputs.telemetryConnectionString
   }
 }
 
@@ -108,12 +106,9 @@ module alerts 'modules/alerts.bicep' = {
   name: 'alerts'
   params: {
     environment: environment
-    location: location
     tags: tags
     appId: app.outputs.appId
-    workspaceId: monitoring.outputs.workspaceId
     ownerEmail: ownerEmail
-    paidLogAlert: paidLogAlert
   }
 }
 

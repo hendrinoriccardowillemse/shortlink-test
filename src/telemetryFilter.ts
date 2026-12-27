@@ -6,14 +6,22 @@
 import { SpanStatusCode, SpanKind, type Attributes, type SpanContext } from "@opentelemetry/api";
 import type { LogRecordExporter, ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace";
-import { LOG_FIELD_NAMES } from "./log.ts";
-import { COPY_SCRIPT_PATH, shortCodeToDelete } from "./ownerPage.ts";
-import { CSP_REPORT_PATH } from "./respond.ts";
+import { isBackupName } from "./backupFormat.ts";
+import type { LogFields } from "./log.ts";
+import {
+  COPY_SCRIPT_PATH,
+  CSP_REPORT_PATH,
+  deletePath,
+  HEALTH_PATH,
+  OWNER_PAGE_PATH,
+  OWNER_SHORT_LINKS_PATH,
+  shortCodeToDelete,
+} from "./routes.ts";
 import { isShortCode } from "./shortCode.ts";
 
-const FIXED_PATHS = new Set(["/health", "/owner", "/owner/links", COPY_SCRIPT_PATH, CSP_REPORT_PATH]);
+const FIXED_PATHS = new Set([HEALTH_PATH, OWNER_PAGE_PATH, OWNER_SHORT_LINKS_PATH, COPY_SCRIPT_PATH, CSP_REPORT_PATH]);
 const SHORT_LINK_ROUTE = "/:shortCode";
-const DELETE_ROUTE = "/owner/links/:shortCode/delete";
+const DELETE_ROUTE = deletePath(":shortCode");
 const OTHER = "other";
 const ROUTES = new Set([...FIXED_PATHS, SHORT_LINK_ROUTE, DELETE_ROUTE, OTHER]);
 
@@ -29,6 +37,7 @@ const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "MERGE", "DELETE
 const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 const oneOf = (allowed: ReadonlySet<string>) => (value: unknown) => typeof value === "string" && allowed.has(value);
+const matches = (pattern: RegExp) => (value: unknown) => typeof value === "string" && pattern.test(value);
 const isNumber = (value: unknown) => typeof value === "number";
 
 type Allowed = Record<string, (value: unknown) => boolean>;
@@ -82,14 +91,33 @@ const filterSpan = (span: ReadableSpan, storageHost: string): ReadableSpan => {
   };
 };
 
-const EVENT_NAME = /^[a-z][a-z_]{0,63}$/;
-const isEventName = (value: unknown) => typeof value === "string" && EVENT_NAME.test(value);
+// Also what a reason, an action or an outcome looks like. A sentence, such as why the app didn't start, stays on stdout.
+const isEventName = matches(/^[a-z][a-z_]{0,63}$/);
 
-const LOG_ATTRIBUTES: Allowed = {
-  ...Object.fromEntries(LOG_FIELD_NAMES.map((name) => [name, () => true])),
+// Every log field has a rule here, or this doesn't compile: a value that isn't of its field's kind is dropped.
+const LOG_FIELDS: Record<keyof LogFields, (value: unknown) => boolean> = {
+  reason: isEventName,
+  errorName: matches(ERROR_NAME),
+  statusCode: isNumber,
+  attempt: isNumber,
+  port: isNumber,
+  backup: (value) => typeof value === "string" && isBackupName(value),
+  rows: isNumber,
+  malformedRows: isNumber,
+  restoredRows: isNumber,
+  deletedSince: isNumber,
+  notInBackup: isNumber,
+  action: isEventName,
+  actor: oneOf(new Set(["Owner", "refused"])),
+  outcome: isEventName,
   shortCode: (value) => typeof value === "string" && isShortCode(value),
-  "microsoft.custom_event.name": isEventName,
+  directives: matches(/^[a-z][a-z -]{0,499}$/),
+  reports: isNumber,
+  unaudited: isNumber,
+  time: matches(/^\d{4}-\d{2}-\d{2}T[\d:.]{8,12}Z$/),
 };
+
+const LOG_ATTRIBUTES: Allowed = { ...LOG_FIELDS, "microsoft.custom_event.name": isEventName };
 
 const filterLog = (record: ReadableLogRecord): ReadableLogRecord => ({
   hrTime: record.hrTime,

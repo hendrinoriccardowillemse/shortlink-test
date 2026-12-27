@@ -10,6 +10,7 @@ import { BatchSpanProcessor, ParentBasedSampler, TracerProvider, type SpanExport
 import { RateLimitedSampler } from "@azure/monitor-opentelemetry-exporter";
 import { AUDIT_EVENT } from "./audit.ts";
 import { stdoutLog, type Log } from "./log.ts";
+import { HEALTH_PATH } from "./routes.ts";
 import { filteredLogs, filteredSpans, routeOf } from "./telemetryFilter.ts";
 
 export interface TelemetryExporters {
@@ -64,7 +65,7 @@ export function startTelemetry({
   const http = new HttpInstrumentation({
     startIncomingSpanHook: (request) => ({ "http.route": routeOf(request.url) }),
     // The platform's probe asks every few seconds; a failure is logged.
-    ignoreIncomingRequestHook: (request) => routeOf(request.url) === "/health",
+    ignoreIncomingRequestHook: (request) => routeOf(request.url) === HEALTH_PATH,
     // Only calls made for a request: not the exporters' own.
     requireParentforOutgoingSpans: true,
   });

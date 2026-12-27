@@ -1,13 +1,16 @@
 // What is put on the wire to Application Insights: the real exporters, with only the network
 // replaced. Shows that audit events become custom events (the AppEvents table) and that a
 // refused export is noticed.
+import { randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { ContainerClient, StorageSharedKeyCredential } from "@azure/storage-blob";
 import type { AzureMonitorExporterOptions } from "@azure/monitor-opentelemetry-exporter";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { azureMonitorExporters } from "../src/azureMonitor.ts";
 import type { LogFields } from "../src/log.ts";
 import { startTelemetry, type Telemetry } from "../src/telemetry.ts";
-import { OWNER, seedShortLink, signedInAs, startHarness, type Harness } from "./harness.ts";
+import { runBackupJob } from "../src/backupJob.ts";
+import { AZURITE_ACCOUNT, AZURITE_KEY, OWNER, seedShortLink, signedInAs, startHarness, type Harness } from "./harness.ts";
 
 type HttpClient = NonNullable<AzureMonitorExporterOptions["httpClient"]>;
 type Envelope = { name: string; tags: Record<string, string>; data: { baseType: string; baseData: Record<string, any> } };
@@ -87,5 +90,28 @@ describe("sending telemetry to Application Insights", () => {
     answer = 200;
 
     expect(failures).toContainEqual(["telemetry_export_failed", { statusCode: 403 }]);
+  });
+
+  it("keeps the backup job's audit events too, and never fails a backup because they were refused", async () => {
+    const credential = new StorageSharedKeyCredential(AZURITE_ACCOUNT, AZURITE_KEY);
+    const container = new ContainerClient(`http://127.0.0.1:${inject("azuriteBlobPort")}/${AZURITE_ACCOUNT}/b${randomUUID()}`, credential);
+    await container.create();
+    const exportOn = async (day: string) => {
+      const code = await runBackupJob(["export"], { table: harness.table, container, clock: () => new Date(day), log: telemetry.log });
+      await telemetry.flush();
+      return code;
+    };
+
+    expect(await exportOn("2026-12-27")).toBe(0);
+    expect(sent.at(-1)?.data).toMatchObject({
+      baseType: "EventData",
+      baseData: { name: "backup_exported", properties: { outcome: "succeeded", backup: "links-2026-12-27.jsonl", time: "2026-12-27T00:00:00.000Z" } },
+    });
+
+    const before = failures.length;
+    answer = 403;
+    expect(await exportOn("2026-12-28")).toBe(0);
+    answer = 200;
+    expect(failures.length).toBeGreaterThan(before);
   });
 });

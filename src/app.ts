@@ -10,19 +10,18 @@ import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
 import { onlyValue, readForm } from "./form.ts";
 import {
   COPY_SCRIPT,
-  COPY_SCRIPT_PATH,
   renderDeletePage,
   renderOwnerPage,
-  shortCodeToDelete,
   type CreateProblem,
 } from "./ownerPage.ts";
 import { createRateLimiter } from "./rateLimiter.ts";
-import { CSP_REPORT_PATH, send, sendClientError, sendOwnerPage } from "./respond.ts";
+import { send, sendClientError, sendOwnerPage } from "./respond.ts";
+import { COPY_SCRIPT_PATH, CSP_REPORT_PATH, HEALTH_PATH, OWNER_PAGE_PATH, OWNER_SHORT_LINKS_PATH, shortCodeToDelete } from "./routes.ts";
 import { isShortCode } from "./shortCode.ts";
 
 /** How many requests one client may make in a minute, for each kind of request. */
 export interface Budgets {
-  /** Every GET or HEAD for a Short link, whether or not its Short code exists. */
+  /** Every request for a Short link, whether or not its Short code exists, and every other path but the two below and /health. */
   clicks: number;
   /** Every request under the Owner page, signed in or not. */
   ownerPage: number;
@@ -43,9 +42,7 @@ export interface AppDependencies {
   log?: Log;
 }
 
-const OWNER_PAGE = "/owner";
-const OWNER_SHORT_LINKS = "/owner/links";
-const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE)}`;
+const SIGN_IN = `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(OWNER_PAGE_PATH)}`;
 
 // One page for every Short link that does not work, so a deleted Short code looks unknown.
 const NOT_FOUND_PAGE = `<!DOCTYPE html>
@@ -55,8 +52,13 @@ const NOT_FOUND_PAGE = `<!DOCTYPE html>
 </html>
 `;
 
-// Shorter than the 5 seconds between the platform's readiness probes, so each probe gets a fresh check.
+// Shorter than the 5 seconds between the platform's readiness probes, so no two probes share a check. A
+// probe can still get the check of another request, up to this old.
 const HEALTH_CHECK_REUSED_MS = 3_000;
+
+// Across all clients, so that a flood of reports can neither push other audit events out of the export
+// queue nor run up the bill. More than one client's budget, so one alone can't use it up.
+const CSP_AUDITS_PER_MINUTE = 30;
 
 const HTML = "text/html; charset=utf-8";
 const TEXT = "text/plain; charset=utf-8";
@@ -79,6 +81,12 @@ const sendTooManyRequests = (response: ServerResponse, retryAfterSeconds: number
     `Too many requests. Wait a minute, then try again.\n`,
   );
 
+/** Refuses a request and closes its connection, since the rest of its body may not have been read. */
+const refuseAndClose = (response: ServerResponse, status: number, reason: string) =>
+  send(response, status, { "Content-Type": TEXT, Connection: "close" }, reason);
+
+const refuseTooLarge = (response: ServerResponse) => refuseAndClose(response, 413, "Too large.\n");
+
 export function createApp({
   linkStore,
   clock,
@@ -94,6 +102,8 @@ export function createApp({
   const limitClicks = createRateLimiter({ perMinute: budgets.clicks, clock });
   const limitOwnerPage = createRateLimiter({ perMinute: budgets.ownerPage, clock });
   const limitCspReports = createRateLimiter({ perMinute: budgets.cspReports, clock });
+  const limitCspAudits = createRateLimiter({ perMinute: CSP_AUDITS_PER_MINUTE, clock });
+  let unauditedCspReports = 0;
   const ownOrigin = `https://${publicHost}`;
 
   const checkStorage = async () => {
@@ -133,7 +143,7 @@ export function createApp({
       audit({ action: "owner_page_refused", actor: "refused", outcome: "refused" });
       return sendForbidden(response);
     }
-    if (path === OWNER_SHORT_LINKS) {
+    if (path === OWNER_SHORT_LINKS_PATH) {
       return request.method === "POST" ? createShortLink(request, response) : sendMethodNotAllowed(response, "POST");
     }
     const toDelete = shortCodeToDelete(path);
@@ -142,7 +152,7 @@ export function createApp({
       if (isGetOrHead(request)) return confirmDelete(toDelete, request, response);
       return sendMethodNotAllowed(response, "GET, HEAD, POST");
     }
-    if (path !== OWNER_PAGE && path !== COPY_SCRIPT_PATH) return sendNotFound(response);
+    if (path !== OWNER_PAGE_PATH && path !== COPY_SCRIPT_PATH) return sendNotFound(response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === COPY_SCRIPT_PATH) return send(response, 200, { "Content-Type": SCRIPT }, COPY_SCRIPT);
     await showOwnerPage(request, response, query);
@@ -189,8 +199,8 @@ export function createApp({
     const body = await readForm(request);
     if ("problem" in body) {
       body.problem === "too_large"
-        ? send(response, 413, { "Content-Type": TEXT, Connection: "close" }, "Too large.\n")
-        : send(response, 415, { "Content-Type": TEXT, Connection: "close" }, "Send the Owner page's form.\n");
+        ? refuseTooLarge(response)
+        : refuseAndClose(response, 415, "Send the Owner page's form.\n");
       return undefined;
     }
     const csrfToken = onlyValue(body.form, "csrf");
@@ -213,7 +223,7 @@ export function createApp({
       return showProblem(response, 503, csrfToken, { reason: result.failed, destination });
     }
     audit({ action: "short_link_created", actor: "Owner", outcome: "succeeded", shortCode: result.created.shortCode });
-    send(response, 303, { Location: `${OWNER_PAGE}?created=${result.created.shortCode}` });
+    send(response, 303, { Location: `${OWNER_PAGE_PATH}?created=${result.created.shortCode}` });
   };
 
   const confirmDelete = async (shortCode: string, request: IncomingMessage, response: ServerResponse) => {
@@ -238,7 +248,7 @@ export function createApp({
       return sendOwnerPage(response, 503, { "Content-Type": HTML }, page);
     }
     audit({ action: "short_link_deleted", actor: "Owner", outcome: "succeeded", shortCode });
-    send(response, 303, { Location: OWNER_PAGE });
+    send(response, 303, { Location: OWNER_PAGE_PATH });
   };
 
   /** Takes a browser's report that a page's Content Security Policy was violated, and audits it (SR3, SR10). */
@@ -248,15 +258,25 @@ export function createApp({
     if (request.method !== "POST") return sendMethodNotAllowed(response, "POST");
     const report = await readCspReport(request);
     if ("problem" in report) {
-      const refuse = (status: number, reason: string) =>
-        send(response, status, { "Content-Type": TEXT, Connection: "close" }, reason);
-      if (report.problem === "too_large") return refuse(413, "Too large.\n");
-      if (report.problem === "not_a_report") return refuse(415, "Send a CSP violation report.\n");
-      return refuse(400, "Not a CSP violation report.\n");
+      if (report.problem === "too_large") return refuseTooLarge(response);
+      if (report.problem === "not_a_report") return refuseAndClose(response, 415, "Send a CSP violation report.\n");
+      return refuseAndClose(response, 400, "Not a CSP violation report.\n");
     }
-    for (const [directive, reports] of report.violations) {
-      audit({ action: "csp_violation_reported", outcome: "reported", directive, reports });
+    // With no headers, every client counts as the same one.
+    const auditBudget = limitCspAudits({});
+    if (!auditBudget.allowed) {
+      if (auditBudget.firstRefusal) log("csp_reports_over_limit");
+      unauditedCspReports += report.reports;
+      return sendTooManyRequests(response, auditBudget.retryAfterSeconds);
     }
+    audit({
+      action: "csp_violation_reported",
+      outcome: "reported",
+      directives: report.directives.join(" "),
+      reports: report.reports,
+      ...(unauditedCspReports > 0 ? { unaudited: unauditedCspReports } : {}),
+    });
+    unauditedCspReports = 0;
     // Only a report that was audited gets a 204: the alert on CSP violations counts them (infra/modules/alerts.bicep).
     send(response, 204);
   };
@@ -265,13 +285,14 @@ export function createApp({
     // Only the path is used as a path; never parse it as a URL, so `//host/...` can't be read as a host.
     const [path = "/", query = ""] = (request.url ?? "/").split(/\?(.*)/s, 2);
     // The Owner page's budget and gate come before anything else under its prefix, every method included.
-    if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, query, request, response);
+    if (path === OWNER_PAGE_PATH || path.startsWith(`${OWNER_PAGE_PATH}/`)) return ownerPage(path, query, request, response);
     if (path === CSP_REPORT_PATH) return cspReport(request, response);
-    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
-    if (path === "/health") return health(response);
-    // HEAD and unknown Short codes count too, or a client could probe for Short codes without limit.
+    if (path === HEALTH_PATH && isGetOrHead(request)) return health(response);
+    // HEAD and unknown Short codes count too, or a client could probe for Short codes without limit. So
+    // does every other method, so that no request but a health check goes uncounted.
     const budget = limitClicks(request.headers);
     if (!budget.allowed) return sendTooManyRequests(response, budget.retryAfterSeconds);
+    if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     const shortCode = path.slice(1);
     // Only a GET sends a Visitor on, so only a GET is a Click; HEAD is a preview.
     const destination = !isShortCode(shortCode)
@@ -293,7 +314,7 @@ export function createApp({
 
   // An Expect header other than 100-continue never reaches the handler either.
   server.on("checkExpectation", (_request, response) =>
-    send(response, 417, { "Content-Type": TEXT, Connection: "close" }, "Expectation failed.\n"),
+    refuseAndClose(response, 417, "Expectation failed.\n"),
   );
 
   // Requests Node can't parse never reach the handler; answer them with the same headers.

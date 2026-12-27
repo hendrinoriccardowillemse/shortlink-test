@@ -14,8 +14,8 @@ const DIRECTIVES = new Set([
 ]);
 
 export type CspReportResult =
-  /** How many violations of each directive were reported; one not in the list counts as "other". */
-  { violations: Map<string, number> } | { problem: "too_large" | "not_a_report" | "malformed" };
+  /** The directives that were violated, each once, and how many violations were reported; one not in the list is "other". */
+  { directives: string[]; reports: number } | { problem: "too_large" | "not_a_report" | "malformed" };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -59,12 +59,13 @@ export async function readCspReport(request: IncomingMessage): Promise<CspReport
   } catch {
     return { problem: "malformed" };
   }
-  const directives = read(json);
-  if (!directives) return { problem: "malformed" };
-  const violations = new Map<string, number>();
-  for (const directive of directives) {
+  const named = read(json);
+  // A batch with no CSP violation in it is refused too: there would be nothing to audit.
+  if (!named || named.length === 0) return { problem: "malformed" };
+  const directives = new Set<string>();
+  for (const directive of named) {
     if (directive === undefined) return { problem: "malformed" };
-    violations.set(directive, (violations.get(directive) ?? 0) + 1);
+    directives.add(directive);
   }
-  return { violations };
+  return { directives: [...directives], reports: named.length };
 }

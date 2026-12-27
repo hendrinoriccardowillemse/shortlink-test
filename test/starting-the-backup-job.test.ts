@@ -15,9 +15,11 @@ const SETTINGS = {
   AZURE_CLIENT_ID: "33333333-3333-4333-8333-333333333333",
 };
 
+const TELEMETRY = "APPLICATIONINSIGHTS_CONNECTION_STRING";
+
 const run = (args: string[], env: Record<string, string>) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !(name in SETTINGS)));
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !(name in SETTINGS) && name !== TELEMETRY));
     const child = spawn(process.execPath, [BACKUP, ...args], { env: { ...inherited, ...env } });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -32,9 +34,9 @@ const run = (args: string[], env: Record<string, string>) =>
     });
   });
 
-it("asks only its managed identity for access to storage, and exits non-zero when storage can't be reached", { timeout: 60_000 }, async () => {
+/** Stands in for the identity endpoint Container Apps gives a job: its settings, and what the job asked it. */
+const startIdentity = async () => {
   const asked: URL[] = [];
-  // Stands in for the identity endpoint Container Apps gives a job.
   const identity = createServer((request, response) => {
     asked.push(new URL(request.url!, "http://identity"));
     response.setHeader("Content-Type", "application/json");
@@ -46,12 +48,17 @@ it("asks only its managed identity for access to storage, and exits non-zero whe
     }));
   });
   await new Promise<void>((resolve) => identity.listen(0, "127.0.0.1", resolve));
+  const settings = {
+    IDENTITY_ENDPOINT: `http://127.0.0.1:${(identity.address() as AddressInfo).port}/token`,
+    IDENTITY_HEADER: "made-up-header",
+  };
+  return { asked, settings, close: () => identity.close() };
+};
+
+it("asks only its managed identity for access to storage, and exits non-zero when storage can't be reached", { timeout: 60_000 }, async () => {
+  const { asked, settings, close } = await startIdentity();
   try {
-    const { code, output } = await run(["export"], {
-      ...SETTINGS,
-      IDENTITY_ENDPOINT: `http://127.0.0.1:${(identity.address() as AddressInfo).port}/token`,
-      IDENTITY_HEADER: "made-up-header",
-    });
+    const { code, output } = await run(["export"], { ...SETTINGS, ...settings });
 
     expect(code).toBe(1);
     expect(output).toContain('"event":"backup_job_failed"');
@@ -59,8 +66,37 @@ it("asks only its managed identity for access to storage, and exits non-zero whe
     expect(asked[0]?.searchParams.get("client_id")).toBe(SETTINGS.AZURE_CLIENT_ID);
     expect(asked[0]?.searchParams.get("resource")).toContain("https://storage.azure.com");
   } finally {
-    identity.close();
+    close();
   }
+});
+
+it("tries to send its audit event before it exits, and gives up if Application Insights doesn't answer", { timeout: 60_000 }, async () => {
+  const { asked, settings, close } = await startIdentity();
+  try {
+    const { code, output } = await run(["restore", "not-a-backup", "--deleted=none"], {
+      ...SETTINGS,
+      ...settings,
+      [TELEMETRY]: "InstrumentationKey=44444444-4444-4444-8444-444444444444;IngestionEndpoint=https://127.0.0.1:1/",
+    });
+
+    expect(code).toBe(1);
+    expect(output).toContain('"action":"backup_restored"');
+    expect(output).toContain('"event":"telemetry_export_failed"');
+    // With the job's own identity.
+    expect(new Set(asked.map((url) => url.searchParams.get("client_id")))).toEqual(new Set([SETTINGS.AZURE_CLIENT_ID]));
+    expect(asked[0]?.searchParams.get("resource")).toContain("https://monitor.azure.com");
+  } finally {
+    close();
+  }
+});
+
+it("runs without telemetry, and says so, when its setting is malformed", async () => {
+  const { code, output } = await run(["restore", "not-a-backup", "--deleted=none"], { ...SETTINGS, [TELEMETRY]: "hunter2" });
+
+  expect(code).toBe(1);
+  expect(output).toContain('"event":"telemetry_not_started"');
+  expect(output).toContain('"event":"backup_job_failed"');
+  expect(output).not.toContain("hunter2");
 });
 
 it.each(Object.keys(SETTINGS))("exits non-zero when %s is missing", async (missing) => {

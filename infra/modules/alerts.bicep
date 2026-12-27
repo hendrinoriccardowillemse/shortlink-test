@@ -3,17 +3,12 @@
 // Everything here has the location 'global', which the region policy allows. It holds no data but
 // the Owner's own address.
 param environment string
-param location string
 param tags object
 param appId string
-param workspaceId string
 
 @description('Where alerts go. Secure only to keep it out of deployment history and public logs.')
 @secure()
 param ownerEmail string
-
-@description('Turns on a log alert that costs about R9 a month. Needs the Owner\'s approval first.')
-param paidLogAlert bool
 
 resource owner 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: 'ag-shortlink-${environment}'
@@ -148,47 +143,5 @@ resource cspReported 'Microsoft.Insights/metricAlerts@2018-03-01' = {
     }
     autoMitigate: true
     actions: [{ actionGroupId: owner.id }]
-  }
-}
-
-// Off, because Azure charges a fixed fee for each log alert rule: R8.76 a month at this frequency,
-// the cheapest (December 2026, before VAT). One rule, so one fee: CSP reports, a backup job that
-// failed, and in production a backup with no rows, which means the links table was emptied.
-var emptyBackup = environment == 'production' ? ' or (Log has "backup_exported" and Log has "\\"rows\\":0,")' : ''
-var troubleQuery = 'union isfuzzy=true (AppEvents | where Name == "csp_violation_reported" | project TimeGenerated, What = Name), (ContainerAppConsoleLogs | where Log has_any ("backup_job_failed", "backup_incomplete", "restore_stopped")${emptyBackup} | project TimeGenerated, What = "backup")'
-
-resource troubleLogged 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (paidLogAlert) {
-  name: 'trouble-logged'
-  location: location
-  tags: tags
-  kind: 'LogAlert'
-  properties: {
-    description: 'On ${environment}: a CSP violation report, a failed backup or restore, or a backup with no rows.'
-    severity: 2
-    enabled: true
-    scopes: [workspaceId]
-    evaluationFrequency: 'PT15M'
-    // Longer than the frequency, because logs can arrive minutes late.
-    windowSize: 'PT30M'
-    criteria: {
-      allOf: [
-        {
-          query: troubleQuery
-          timeAggregation: 'Count'
-          operator: 'GreaterThan'
-          threshold: 0
-          failingPeriods: {
-            numberOfEvaluationPeriods: 1
-            minFailingPeriodsToAlert: 1
-          }
-        }
-      ]
-    }
-    autoMitigate: true
-    // A new workspace has no console log table until the first log arrives.
-    skipQueryValidation: true
-    actions: {
-      actionGroups: [owner.id]
-    }
   }
 }

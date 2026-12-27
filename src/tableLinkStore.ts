@@ -115,7 +115,10 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
     },
 
     async addClick(shortCode) {
-      // Read-modify-write guarded by the ETag, so concurrent Clicks never overwrite each other.
+      // Read-modify-write guarded by the ETag, so concurrent Clicks never overwrite each other. If storage
+      // keeps an update but its answer is lost, the client's own retry gets a 412 too, and the Click is
+      // counted twice. Telling the two apart would take another field written on every Click, which isn't
+      // worth it for a Click total that is only a rough number (GLOSSARY.md).
       for (let attempt = 1; attempt <= clickAttempts; attempt++) {
         const entity = await read(shortCode);
         const link = entity && toStoredLink(entity);

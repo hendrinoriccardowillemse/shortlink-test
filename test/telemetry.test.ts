@@ -205,9 +205,25 @@ describe("audit events", () => {
     const { text } = await exported();
     expect(audit.getFinishedLogRecords().map((record) => record.attributes)).toEqual([
       expect.objectContaining({ "microsoft.custom_event.name": "owner_page_rate_limited", actor: "refused", outcome: "refused" }),
-      expect.objectContaining({ "microsoft.custom_event.name": "csp_violation_reported", outcome: "reported", directive: "img-src", reports: 1 }),
+      expect.objectContaining({ "microsoft.custom_event.name": "csp_violation_reported", outcome: "reported", directives: "img-src", reports: 1 }),
     ]);
     expectNone(text, [...VISITOR_TRACES, "destination.example", "someone"]);
+  });
+
+  it("and other log events lose any field whose value isn't of its own kind", async () => {
+    await start();
+    const url = "https://destination.example/someone";
+
+    telemetry.log("click_dropped", { reason: url, errorName: `no ${url}`, statusCode: url, attempt: url, port: url, backup: url, rows: url });
+    telemetry.log("click_dropped", { reason: "conflict", errorName: "RestError", statusCode: 503, attempt: 2, port: 8080 });
+    telemetry.log("audit", { action: url, actor: url, outcome: url, shortCode: url, directives: url, reports: url, unaudited: url, time: url });
+
+    const { text } = await exported();
+    expectNone(text, ["destination.example", "someone"]);
+    expect(logs.getFinishedLogRecords().map((record) => record.attributes)).toEqual([
+      {},
+      { reason: "conflict", errorName: "RestError", statusCode: 503, attempt: 2, port: 8080 },
+    ]);
   });
 
   it("are exported apart from ordinary logs, named after their action", async () => {

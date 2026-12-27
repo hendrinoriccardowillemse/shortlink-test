@@ -1,4 +1,4 @@
-"""Scans infra/ with Checkov and this repo's own checks (AC6, AC15, AC24). Exit code 1 on any finding.
+"""Scans infra/ with Checkov and this repo's own checks (AC6, AC10, AC15, AC24). Exit code 1 on any finding.
 
     python scripts/scan-infra.py              scan infra/
     python scripts/scan-infra.py --self-test  prove the gate fails when a setting is weakened
@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 INFRA = Path(__file__).resolve().parent.parent / "infra"
-OWN_CHECKS = {"CKV2_SHORTLINK_1"} | {f"CKV_SHORTLINK_{number}" for number in range(1, 14)}
+OWN_CHECKS = {"CKV2_SHORTLINK_1"} | {f"CKV_SHORTLINK_{number}" for number in range(1, 17)}
 
 
 def scan(folder):
@@ -41,7 +41,7 @@ def scan(folder):
     return problems
 
 
-# What is broken, where in modules/, how (pattern, replacement), and the check that must notice.
+# What is broken, in which .bicep file, how (pattern, replacement), and the check that must notice.
 def resource_block(name):
     return rf"(?ms)^resource {name} .*?^}}\n"
 
@@ -79,18 +79,32 @@ MUTATIONS = [
     ("role alert removed", "alerts", resource_block("roleAssignmentChanged"), "", "CKV_SHORTLINK_12"),
     ("CSP alert counts another status", "alerts", r"\['204'\]", "['200']", "CKV_SHORTLINK_13"),
     ("CSP alert removed", "alerts", resource_block("cspReported"), "", "CKV_SHORTLINK_13"),
+    ("sign-in alert narrowed by a second anyOf", "alerts", r"(category', equals: 'Administrative' \}\n)",
+     r"\1        { anyOf: [{ field: 'caller', equals: 'x' }] }\n", "CKV_SHORTLINK_10"),
+    ("sign-in alert split over two anyOf", "alerts", r"(authConfigs/write' \}\n)",
+     r"\1          ]\n        }\n        {\n          anyOf: [\n", "CKV_SHORTLINK_10"),
+    ("sign-in alert that also takes another field", "alerts", r"(authConfigs/write' \}\n)",
+     r"\1            { field: 'caller', equals: 'x' }\n", "CKV_SHORTLINK_10"),
+    ("account keys accepted", "storage", r"allowSharedKeyAccess: false", "allowSharedKeyAccess: true", "CKV_SHORTLINK_14"),
+    ("account keys left to Azure's default", "storage", r".*allowSharedKeyAccess: false\n", "", "CKV_SHORTLINK_14"),
+    ("subscription access alert only for one group", "watch", r"(?s)(resource accessChanged .*?)subscription\(\)", r"\1resourceGroup()", "CKV_SHORTLINK_15"),
+    ("subscription access alert off", "watch", r"(or something in it\.'\n    enabled: )true", r"\1false", "CKV_SHORTLINK_15"),
+    ("subscription access alert removed", "watch", resource_block("accessChanged"), "", "CKV_SHORTLINK_15"),
+    ("alert on alerts misses a deleted one", "watch", r".*activityLogAlerts/delete'.*\n", "", "CKV_SHORTLINK_16"),
+    ("alert on alerts removed", "watch", resource_block("alertsChanged"), "", "CKV_SHORTLINK_16"),
+    ("watch emails sent to someone else", "watch", r"emailAddress: ownerEmail", "emailAddress: 'x@example.com'", "CKV_SHORTLINK_9"),
 ]
 
 
 def try_mutation(mutation):
-    what, module, pattern, replacement, expected = mutation
+    what, name, pattern, replacement, expected = mutation
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "infra"
         shutil.copytree(INFRA, copy, ignore=shutil.ignore_patterns("checks"))
-        file = copy / "modules" / f"{module}.bicep"
+        file = next(copy.rglob(f"{name}.bicep"))
         text, count = re.subn(pattern, replacement, file.read_text(encoding="utf-8"), count=1)
         if count != 1:
-            return f"FAIL  {what}: nothing in {module}.bicep matched, so this test is out of date"
+            return f"FAIL  {what}: nothing in {name}.bicep matched, so this test is out of date"
         file.write_text(text, encoding="utf-8")
         # A resource that is gone shows as a check that never ran.
         found = {where if check == "did-not-run" else check for check, where in scan(copy)}

@@ -111,6 +111,18 @@ describe("the Click budget", () => {
   });
 });
 
+describe("the Click budget and requests that aren't Clicks", () => {
+  it("counts every other method first, so refusing them is limited too", async () => {
+    const { harness } = await startWithClock({ budgets: { clicks: 3 } });
+    const ask = (method: string, path: string) => () => harness.request(path, { method, ...from(CLIENT) });
+
+    expect(
+      await statusesOf([ask("POST", "/unknown1"), ask("DELETE", "/health"), ask("PUT", "/nothing/here"), ask("POST", "/"), ask("GET", "/unknown1")]),
+    ).toEqual([405, 405, 405, 429, 429]);
+    expect(await statusesOf([ask("GET", "/health"), ask("HEAD", "/health")])).toEqual([200, 200]);
+  });
+});
+
 describe("the client a budget belongs to", () => {
   it("is the address the ingress adds, whatever addresses the client writes before it", async () => {
     const { harness } = await startWithClock({ budgets: { clicks: 3 } });
