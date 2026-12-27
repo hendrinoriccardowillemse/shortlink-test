@@ -222,6 +222,7 @@ ALLOWED_LOCATIONS=e56962a6-4747-49cd-b67b-bf8b01975c4c  # policy: Allowed locati
 group()           { echo "rg-shortlink-$1"; }
 deploy_identity() { echo "id-shortlink-deploy-$1"; }
 app_identity()    { echo "id-shortlink-app-$1"; }
+backup_identity() { echo "id-shortlink-backup-$1"; }
 container_app()   { echo "ca-shortlink-$1"; }
 group_scope()     { echo "/subscriptions/$SUBSCRIPTION/resourceGroups/$(group "$1")"; }
 
@@ -289,20 +290,26 @@ deploy_actions() {
 "Microsoft.Insights/actionGroups/delete",
 "Microsoft.Insights/activityLogAlerts/write",
 "Microsoft.Insights/activityLogAlerts/delete",
+"Microsoft.Insights/metricAlerts/write",
+"Microsoft.Insights/metricAlerts/delete",
 "Microsoft.Insights/scheduledQueryRules/write",
 "Microsoft.Insights/scheduledQueryRules/delete"
 JSON
 }
 
-# grant_condition APP_PRINCIPAL_ID lets a deploy identity add and remove only the three
-# data roles, and only for the app identity. So it can't give itself access to the data.
+# grant_condition APP_PRINCIPAL_ID BACKUP_PRINCIPAL_ID lets a deploy identity add and remove only
+# three data roles: one for the app identity, two for the backup identity, and not each other's.
+# So it can't give itself access to the data, the app the backups, or the backup job more than
+# read access to the links table.
 grant_condition() {
-  local attribute="Microsoft.Authorization/roleAssignments" roles="$TABLE_CONTRIBUTOR, $TABLE_READER, $BLOB_CONTRIBUTOR"
-  local clause="" source action
+  local attribute="Microsoft.Authorization/roleAssignments"
+  local clause="" source action role principal
   for action in write delete; do
     source=@Request; [[ "$action" == delete ]] && source=@Resource
     [[ -n "$clause" ]] && clause+=" AND "
-    clause+="((!(ActionMatches{'$attribute/$action'})) OR (${source}[$attribute:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$roles} AND ${source}[$attribute:PrincipalId] ForAnyOfAnyValues:GuidEquals {$1}))"
+    role="${source}[$attribute:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals"
+    principal="${source}[$attribute:PrincipalId] ForAnyOfAnyValues:GuidEquals"
+    clause+="((!(ActionMatches{'$attribute/$action'})) OR ($role {$TABLE_CONTRIBUTOR} AND $principal {$1}) OR ($role {$TABLE_READER, $BLOB_CONTRIBUTOR} AND $principal {$2}))"
   done
   echo "$clause"
 }
@@ -436,18 +443,19 @@ pause
 
 # ── 4 ─────────────────────────────────────────────────────────────────────
 stage "Create the identities"
-say "Each environment gets two managed identities, neither with a password or key:"
+say "Each environment gets three managed identities, none with a password or key:"
 step "a deploy identity, which only that GitHub environment can sign in as"
-step "an app identity, which the app and the backup job run as"
-need "Create or update the four identities?"
+step "an app identity, which the app runs as"
+step "a backup identity, which the backup job runs as, so that the app can't reach the backups"
+need "Create or update the six identities?"
 for env in "${ENVIRONMENTS[@]}"; do
   SUBJECT=$(github_subject "$env")
-  for name in "$(deploy_identity "$env")" "$(app_identity "$env")"; do
+  for name in "$(deploy_identity "$env")" "$(app_identity "$env")" "$(backup_identity "$env")"; do
     az identity create --name "$name" --resource-group "$(group "$env")" --location "$LOCATION" --output none
   done
   az identity federated-credential create --name github --identity-name "$(deploy_identity "$env")" \
     --resource-group "$(group "$env")" --issuer "$ISSUER" --subject "$SUBJECT" --audiences "$AUDIENCE" --output none
-  say "$env: both identities are ready."
+  say "$env: all three identities are ready."
 done
 pause
 
@@ -455,7 +463,7 @@ pause
 stage "Give the identities their rights"
 say "Each deploy identity gets two roles, on its own resource group only:"
 step "'$DEPLOY_ROLE', a custom role with just what the infrastructure needs"
-step "the right to give the app identity its three data roles, and nothing else"
+step "the right to give the app and backup identities their own data roles, and nothing else"
 say "Each app identity gets one role here, because a deploy may not grant it:"
 step "Monitoring Metrics Publisher, to send logs and traces to its own group's Application Insights"
 need "Create or update the role and its assignments?"
@@ -478,8 +486,9 @@ say "The custom role is ready."
 for env in "${ENVIRONMENTS[@]}"; do
   DEPLOY_PRINCIPAL=$(identity_field "$(deploy_identity "$env")" "$env" principalId)
   APP_PRINCIPAL=$(identity_field "$(app_identity "$env")" "$env" principalId)
+  BACKUP_PRINCIPAL=$(identity_field "$(backup_identity "$env")" "$env" principalId)
   assign "$env" "$DEPLOY_PRINCIPAL" "$ROLE_ID"
-  assign "$env" "$DEPLOY_PRINCIPAL" "$RBAC_ADMIN" "$(grant_condition "$APP_PRINCIPAL")"
+  assign "$env" "$DEPLOY_PRINCIPAL" "$RBAC_ADMIN" "$(grant_condition "$APP_PRINCIPAL" "$BACKUP_PRINCIPAL")"
   assign "$env" "$APP_PRINCIPAL" "$METRICS_PUBLISHER"
   say "$env: the deploy identity has its two roles, and the app identity can send telemetry."
 done
@@ -541,6 +550,7 @@ for env in "${ENVIRONMENTS[@]}"; do
   DEPLOY=$(deploy_identity "$env")
   DEPLOY_PRINCIPAL=$(identity_field "$DEPLOY" "$env" principalId)
   APP_PRINCIPAL=$(identity_field "$(app_identity "$env")" "$env" principalId)
+  BACKUP_PRINCIPAL=$(identity_field "$(backup_identity "$env")" "$env" principalId)
   check "the resource group is in $LOCATION" \
     "$(az group show --name "$(group "$env")" --query location --output tsv)" "$LOCATION"
   check "only $LOCATION is allowed" \
@@ -550,12 +560,14 @@ for env in "${ENVIRONMENTS[@]}"; do
     "$(printf '%s\t%s\t%s' "$ISSUER" "$(github_subject "$env")" "$AUDIENCE")"
   check "nothing outside Azure can sign in as the app identity" \
     "$(az identity federated-credential list --identity-name "$(app_identity "$env")" --resource-group "$(group "$env")" --query 'length(@)' --output tsv)" 0
+  check "nothing outside Azure can sign in as the backup identity" \
+    "$(az identity federated-credential list --identity-name "$(backup_identity "$env")" --resource-group "$(group "$env")" --query 'length(@)' --output tsv)" 0
   check "the deploy identity has exactly two roles, both on its own group" \
     "$(assigned_roles "$DEPLOY_PRINCIPAL")" \
     "$(printf '%s\t%s\n' "$SCOPE" "$RBAC_ADMIN" "$SCOPE" "$ROLE_ID" | sort)"
-  check "it can grant only the three data roles, only to the app identity" \
+  check "it can grant only the app and backup identities their own data roles" \
     "$(az role assignment list --scope "$SCOPE" --query "[?principalId=='$DEPLOY_PRINCIPAL' && ends_with(roleDefinitionId, '$RBAC_ADMIN')].condition | [0]" --output tsv)" \
-    "$(grant_condition "$APP_PRINCIPAL")"
+    "$(grant_condition "$APP_PRINCIPAL" "$BACKUP_PRINCIPAL")"
   check "the app identity can send telemetry" \
     "$(assigned_roles "$APP_PRINCIPAL" | grep -cxF "$(printf '%s\t%s' "$SCOPE" "$METRICS_PUBLISHER")" || true)" 1
   check "GitHub has the right deploy identity" \

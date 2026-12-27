@@ -284,7 +284,7 @@ set_environment_secret() {
 
 run_wizard() {
 
-TOTAL_STAGES=5
+TOTAL_STAGES=6
 
 if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
   warn "Install the GitHub CLI and sign in first: gh auth login"
@@ -343,6 +343,26 @@ if confirm "Set or replace the Owner's IDs now?"; then
   fi
 else
   SKIPPED+=("the Owner's IDs, unless they are set already")
+fi
+pause
+
+stage "Where alerts go"
+say "Azure emails the Owner when the sign-in, the storage account or who has access changes (#14)."
+say "The address is stored on both environments as a secret, because the workflow logs are public."
+note "Azure keeps it in a global service, so it may be held outside South Africa."
+if confirm "Set or replace the address now?"; then
+  ALERT_EMAIL=""
+  ask ALERT_EMAIL "Email address for alerts:" || true
+  if [[ "$ALERT_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+    for env in staging production; do
+      set_environment_secret OWNER_EMAIL "$ALERT_EMAIL" "$env"
+    done
+  else
+    warn "That isn't an email address, so nothing was set."
+    SKIPPED+=("the address for alerts: re-run this script")
+  fi
+else
+  SKIPPED+=("the address for alerts, unless it is set already: a deploy fails without it")
 fi
 pause
 

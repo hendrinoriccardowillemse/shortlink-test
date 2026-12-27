@@ -97,16 +97,17 @@ jobs:
           SIGN_IN_CLIENT_ID: 00000000-0000-0000-0000-000000000000
           OWNER_OBJECT_ID: 00000000-0000-0000-0000-000000000000
           OWNER_TENANT_ID: 00000000-0000-0000-0000-000000000000
+          OWNER_EMAIL: owner@example.com
         run: |
           az bicep install --version "$BICEP_VERSION"
           for environment in staging production; do
             az bicep build-params --file "infra/env/$environment.bicepparam" --stdout >/dev/null
           done
-      - name: Checkov, with the sign-in checks (AC6)
+      - name: Checkov, with this repo's own checks (AC6, AC15, AC24)
         run: >
           docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo -e PYTHONDONTWRITEBYTECODE=1
           --entrypoint python "$CHECKOV" scripts/scan-infra.py
-      - name: The gate fails when the sign-in is weakened
+      - name: The gate fails when the sign-in, the backups, log retention or an alert is weakened
         if: ${{ !cancelled() }}
         run: >
           docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo -e PYTHONDONTWRITEBYTECODE=1

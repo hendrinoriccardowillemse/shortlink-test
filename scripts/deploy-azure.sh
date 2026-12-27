@@ -17,7 +17,7 @@ case "$ENVIRONMENT" in
   staging | production) ;;
   *) echo "usage: $0 staging|production" >&2; exit 2 ;;
 esac
-for name in AZURE_RESOURCE_GROUP CONTAINER_IMAGE SIGN_IN_CLIENT_ID OWNER_OBJECT_ID OWNER_TENANT_ID; do
+for name in AZURE_RESOURCE_GROUP CONTAINER_IMAGE SIGN_IN_CLIENT_ID OWNER_OBJECT_ID OWNER_TENANT_ID OWNER_EMAIL; do
   [[ -n "${!name:-}" ]] || { echo "$name is not set on the '$ENVIRONMENT' GitHub environment" >&2; exit 2; }
 done
 

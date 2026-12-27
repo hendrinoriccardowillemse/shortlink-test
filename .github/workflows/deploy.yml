@@ -81,6 +81,8 @@ jobs:
           # A secret only so that GitHub hides it: these logs are public.
           OWNER_OBJECT_ID: ${{ secrets.OWNER_OBJECT_ID }}
           OWNER_TENANT_ID: ${{ vars.OWNER_TENANT_ID }}
+          # A secret for the same reason.
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
           # The Owner sets this by hand; without it the deploy fails (README.md).
           SMOKE_TEST_SHORT_CODE: ${{ vars.SMOKE_TEST_SHORT_CODE }}
         run: |

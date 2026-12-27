@@ -201,3 +201,5 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2026-01-01' = {
 }
 
 output publicHost string = publicHost
+output appId string = app.id
+output hostingId string = hosting.id

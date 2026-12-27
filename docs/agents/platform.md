@@ -30,14 +30,15 @@ GitHub Actions, on GitHub-hosted Linux runners.
 
 ## Infrastructure as code
 
-Bicep in `infra/`, with one parameter file per environment. Each takes `CONTAINER_IMAGE` (by digest), `SIGN_IN_CLIENT_ID`, `OWNER_OBJECT_ID` and `OWNER_TENANT_ID` from the environment.
+Bicep in `infra/`, with one parameter file per environment. Each takes `CONTAINER_IMAGE` (by digest), `SIGN_IN_CLIENT_ID`, `OWNER_OBJECT_ID`, `OWNER_TENANT_ID` and `OWNER_EMAIL` from the environment.
 
-Scan it with `python scripts/scan-infra.py`, never a bare `checkov`, which exits 0 when it can't parse a file. `--self-test` proves the gate fails when the built-in sign-in is weakened (AC6). Checkov's parser rejects `fail()` and calls split over several lines, so keep both out of `.bicep` files.
+Scan it with `python scripts/scan-infra.py`, never a bare `checkov`, which exits 0 when it can't parse a file. `--self-test` proves the gate fails when the built-in sign-in (AC6), the backup limits (AC24), log retention or an alert (AC15) is weakened. Checkov's parser rejects `fail()` and calls split over several lines, so keep both out of `.bicep` files.
 
 `scripts/setup-azure.sh` creates what the deploy identities cannot, so Bicep refers to these as existing and never creates them. `<env>` is `staging` or `production`:
 
 - `rg-shortlink-<env>`: the resource group. A policy allows only `southafricanorth`; production has a delete lock.
-- `id-shortlink-app-<env>`: the identity the app and the backup job run as. A deploy may give data roles to this identity only: Storage Table Data Contributor, Storage Table Data Reader and Storage Blob Data Contributor. The script itself gives it Monitoring Metrics Publisher, so the app can send telemetry.
+- `id-shortlink-app-<env>`: the identity the app runs as. The only data role a deploy may give it is Storage Table Data Contributor, on the links table. The script itself gives it Monitoring Metrics Publisher, so the app can send telemetry.
+- `id-shortlink-backup-<env>`: the identity the backup job runs as, apart from the app's so that only the job can reach the backups (story 48). The only data roles a deploy may give it are Storage Table Data Reader, on the links table, and Storage Blob Data Contributor, on the backup container. A restore writes to the links table, so the Owner gives it Storage Table Data Contributor there for that one run and takes it back (README, Restoring a backup). It never holds that role otherwise.
 - `id-shortlink-deploy-<env>`: the identity GitHub Actions deploys as. Its custom role, "Shortlink deployer", lists every action it may take; a new resource type needs a new action there and a re-run.
 - The sign-in registration's client ID is the `SIGN_IN_CLIENT_ID` environment variable.
 
@@ -55,12 +56,29 @@ The app sends logs, traces and audit events to Application Insights as its manag
 | Calls to storage | `AppDependencies` | 30 days |
 | Everything the app writes to stdout, audit events included | `ContainerAppConsoleLogs` | 30 days |
 
-- The `App*` tables keep data for 90 days unless told otherwise, whatever the workspace's own setting, but each takes its own ([retention](https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure)). So set all four: `AppEvents` to 365 days, the others to 30.
+- The `App*` tables keep data for 90 days unless told otherwise, whatever the workspace's own setting, but each takes its own ([retention](https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure)). `infra/modules/monitoring.bicep` sets `AppEvents` to 365 days and every other `App*` table to 30. All other tables follow the workspace's own 30 days.
 - An `AppEvents` row's `Name` is the audit action, for example `csp_violation_reported`. Its `Properties` hold `action`, `actor`, `outcome`, `shortCode`, `time`, `directive` and `reports`, each only where it applies. `OperationId` is the trace ID of the request.
-- The query for a CSP violation alert: `AppEvents | where Name == "csp_violation_reported"`. Anyone can post a report, so one is a reason to look, not proof.
+- The query for CSP violations: `AppEvents | where Name == "csp_violation_reported"`. Anyone can post a report, so one is a reason to look, not proof.
 - Each audit event is in two tables: `AppEvents`, and for 30 days `ContainerAppConsoleLogs`. The second is the copy of last resort if Application Insights is down or refuses the app.
 - `telemetry_export_failed` in `ContainerAppConsoleLogs` means Application Insights did not take a batch. A `statusCode` of 401 or 403 means the app identity lacks its role.
 - At most about 1 request a second is traced, so a flood can't run up the bill. `ItemCount` in `AppRequests` says how many requests a row stands for: sum it, don't count rows. Logs and audit events are never sampled. `/health` is not traced.
+
+## Alerts
+
+`infra/modules/alerts.bicep` emails the address in the `OWNER_EMAIL` secret of each GitHub environment. All of these are free:
+
+| Alert | Fires when | Kind |
+| --- | --- | --- |
+| `sign-in-changed` | the built-in sign-in's settings are written or deleted | Activity Log |
+| `storage-changed` | the storage account, its blob settings or its lifecycle rule change, or the links table or backup container is deleted | Activity Log |
+| `role-assignment-changed` | a role is granted or removed in the resource group | Activity Log |
+| `csp-violation-reported` | the app answers 204, which it does only to a CSP report it has audited | Metric |
+
+- A deploy writes the same settings again, so it sets off the first two, and may set off the third. Expect a few emails for each deploy; one at any other time needs a look.
+- Keep 204 for `/csp-report`: another route that answers it would set off the CSP alert.
+- A subscription's first 10 metric time series a month are free. Each environment uses 1.
+- Nothing emails the Owner about a failed backup. The `trouble-logged` log alert would, and is off because it has a fixed fee: R8.76 a month for each environment, before VAT. It covers CSP reports, failed backups and restores and, in production, a backup with no rows, but not a job that never ran. To turn it on, record the approval below and add `param paidLogAlert = true` to the environment's `.bicepparam`.
+- The free job metric `Executions` isn't used: its `state` values are undocumented, and others report that alerts on it never fire.
 
 ## Cost
 

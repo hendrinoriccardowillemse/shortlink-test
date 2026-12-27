@@ -257,6 +257,7 @@ export function createApp({
     for (const [directive, reports] of report.violations) {
       audit({ action: "csp_violation_reported", outcome: "reported", directive, reports });
     }
+    // Only a report that was audited gets a 204: the alert on CSP violations counts them (infra/modules/alerts.bicep).
     send(response, 204);
   };
 

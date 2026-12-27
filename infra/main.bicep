@@ -25,6 +25,13 @@ param ownerObjectId string
 @secure()
 param ownerTenantId string
 
+@description('Where alerts go. Secure only to keep it out of deployment history and public logs.')
+@secure()
+param ownerEmail string
+
+@description('Turns on a log alert with a fixed fee of about R9 a month. Record the approval in docs/agents/platform.md first.')
+param paidLogAlert bool = false
+
 var tags = {
   app: 'shortlink'
   environment: environment
@@ -32,9 +39,13 @@ var tags = {
   'data-class': 'confidential'
 }
 
-// The app runs as this identity, and so will the backup job (#14).
 resource appIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: 'id-shortlink-app-${environment}'
+}
+
+// The backup job has its own, so the app can't reach the backups and the job can't change a Short link.
+resource backupIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  name: 'id-shortlink-backup-${environment}'
 }
 
 module monitoring 'modules/monitoring.bicep' = {
@@ -52,6 +63,7 @@ module storage 'modules/storage.bicep' = {
     location: location
     tags: tags
     appPrincipalId: appIdentity.properties.principalId
+    backupPrincipalId: backupIdentity.properties.principalId
     workspaceId: monitoring.outputs.workspaceId
   }
 }
@@ -72,6 +84,36 @@ module app 'modules/app.bicep' = {
     signInClientId: signInClientId
     ownerObjectId: ownerObjectId
     ownerTenantId: ownerTenantId
+  }
+}
+
+module backup 'modules/backup.bicep' = {
+  name: 'backup'
+  params: {
+    environment: environment
+    location: location
+    tags: tags
+    containerImage: containerImage
+    hostingId: app.outputs.hostingId
+    identityId: backupIdentity.id
+    identityClientId: backupIdentity.properties.clientId
+    tableEndpoint: storage.outputs.tableEndpoint
+    linksTableName: storage.outputs.linksTableName
+    blobEndpoint: storage.outputs.blobEndpoint
+    backupContainerName: storage.outputs.backupContainerName
+  }
+}
+
+module alerts 'modules/alerts.bicep' = {
+  name: 'alerts'
+  params: {
+    environment: environment
+    location: location
+    tags: tags
+    appId: app.outputs.appId
+    workspaceId: monitoring.outputs.workspaceId
+    ownerEmail: ownerEmail
+    paidLogAlert: paidLogAlert
   }
 }
 
