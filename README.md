@@ -25,4 +25,6 @@ git config core.hooksPath .githooks   # once per clone, to turn the hook on
 
 Configuration comes from the environment; see `.env.example`. None of it is secret: the app reaches Table Storage through its managed identity and holds no keys.
 
-`CLICKS_PER_MINUTE` and `OWNER_PAGE_REQUESTS_PER_MINUTE` set how many requests one client may make in a minute before it gets a 429. A client is the address the ingress adds to `X-Forwarded-For`, or its /64 network for IPv6. Requests without a usable address share one budget, which includes all requests to a local run. `/health` has no limit: requests within 3 seconds share one storage check.
+`CLICKS_PER_MINUTE`, `OWNER_PAGE_REQUESTS_PER_MINUTE` and `CSP_REPORTS_PER_MINUTE` set how many requests one client may make in a minute before it gets a 429. A client is the address the ingress adds to `X-Forwarded-For`, or its /64 network for IPv6. Requests without a usable address share one budget, which includes all requests to a local run. `/health` has no limit: requests within 3 seconds share one storage check.
+
+`APPLICATIONINSIGHTS_CONNECTION_STRING` turns on telemetry. Without it the app writes its logs to stdout and traces nothing. `docs/agents/platform.md` says what is sent and which table it lands in.

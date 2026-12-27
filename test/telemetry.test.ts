@@ -195,6 +195,21 @@ describe("the telemetry of the Owner page", () => {
 });
 
 describe("audit events", () => {
+  it("of the rate limit and of a CSP report are exported, without the client's address or the report's URLs", async () => {
+    const h = await start({ budgets: { ownerPage: 1 } });
+    for (let i = 0; i < 3; i++) await h.request("/owner", { headers: VISITOR });
+    const report = { "csp-report": { "effective-directive": "img-src", "document-uri": DESTINATION, "blocked-uri": DESTINATION } };
+
+    await h.request("/csp-report", { method: "POST", headers: { ...VISITOR, "Content-Type": "application/csp-report" }, body: JSON.stringify(report) });
+
+    const { text } = await exported();
+    expect(audit.getFinishedLogRecords().map((record) => record.attributes)).toEqual([
+      expect.objectContaining({ "microsoft.custom_event.name": "owner_page_rate_limited", actor: "refused", outcome: "refused" }),
+      expect.objectContaining({ "microsoft.custom_event.name": "csp_violation_reported", outcome: "reported", directive: "img-src", reports: 1 }),
+    ]);
+    expectNone(text, [...VISITOR_TRACES, "destination.example", "someone"]);
+  });
+
   it("are exported apart from ordinary logs, named after their action", async () => {
     const h = await start({ storageFaults: updatesBroken() });
     await seedShortLink(h, SHORT_CODE, DESTINATION);

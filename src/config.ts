@@ -16,6 +16,8 @@ export interface Config {
   publicHost: string;
   /** Other hosts that reach the service, such as the platform's default one; no Destination may be on them either. */
   ownHostAliases: string[];
+  /** Where telemetry goes; without one, log events go to stdout only and nothing is traced. */
+  telemetryConnectionString?: string;
 }
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,6 +26,18 @@ const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z
 const TABLE_NAME = /^[A-Za-z][A-Za-z0-9]{2,62}$/;
 
 const BUDGET = /^([1-9]\d{0,4}|100000)$/;
+
+// The endpoint must be named: without one the exporter sends to a global address, outside South Africa.
+const isConnectionString = (value: string) => {
+  const parts = value.split(";").filter((part) => part !== "").map((part) => part.split("="));
+  const setting = (name: string) => parts.find(([key]) => key === name)?.[1] ?? "";
+  return (
+    parts.every((part) => part.length === 2) &&
+    GUID.test(setting("InstrumentationKey")) &&
+    setting("IngestionEndpoint").startsWith("https://") &&
+    URL.canParse(setting("IngestionEndpoint"))
+  );
+};
 
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const problems: string[] = [];
@@ -51,12 +65,18 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const budgets = {
     clicks: budget("CLICKS_PER_MINUTE", 120),
     ownerPage: budget("OWNER_PAGE_REQUESTS_PER_MINUTE", 30),
+    cspReports: budget("CSP_REPORTS_PER_MINUTE", 20),
   };
   // Optional: a comma-separated list.
   const ownHostAliases = (env.OWN_HOST_ALIASES ?? "")
     .split(",")
     .map((host) => host.trim())
     .filter((host) => host !== "");
+
+  const telemetryConnectionString = env.APPLICATIONINSIGHTS_CONNECTION_STRING?.trim() || undefined;
+  if (telemetryConnectionString !== undefined && !isConnectionString(telemetryConnectionString)) {
+    problems.push("APPLICATIONINSIGHTS_CONNECTION_STRING is not a connection string with an https ingestion endpoint");
+  }
 
   // Problems name the setting, never its value.
   if (ownerObjectId && !GUID.test(ownerObjectId)) problems.push("OWNER_OBJECT_ID is not a GUID");
@@ -79,5 +99,6 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     budgets,
     publicHost: publicHost.toLowerCase(),
     ownHostAliases: ownHostAliases.map((host) => host.toLowerCase()),
+    ...(telemetryConnectionString !== undefined ? { telemetryConnectionString } : {}),
   };
 }

@@ -110,7 +110,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
     owner: OWNER,
     publicHost: PUBLIC_HOST,
-    budgets: { clicks: 1000, ownerPage: 1000, ...options.budgets },
+    budgets: { clicks: 1000, ownerPage: 1000, cspReports: 1000, ...options.budgets },
     ...(options.ownHostAliases ? { ownHostAliases: options.ownHostAliases } : {}),
     log: (event, fields = {}) => {
       logs.push(JSON.stringify({ event, ...fields }));
