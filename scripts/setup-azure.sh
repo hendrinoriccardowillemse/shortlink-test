@@ -216,6 +216,7 @@ RBAC_ADMIN=f58310d9-a9f6-439a-9e8d-f62e7b41a168         # Role Based Access Cont
 TABLE_CONTRIBUTOR=0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3  # app: its links table
 TABLE_READER=76199698-9eea-4c19-bc75-cec21354c6b6       # backup job: the links table
 BLOB_CONTRIBUTOR=ba92f5b4-2d11-453d-a403-e96b0029c9fe   # backup job: the backup container
+METRICS_PUBLISHER=3913510d-42f4-4e42-8a64-420c390055eb  # app: sends its telemetry (Monitoring Metrics Publisher)
 ALLOWED_LOCATIONS=e56962a6-4747-49cd-b67b-bf8b01975c4c  # policy: Allowed locations
 
 group()           { echo "rg-shortlink-$1"; }
@@ -451,10 +452,12 @@ done
 pause
 
 # ── 5 ─────────────────────────────────────────────────────────────────────
-stage "Give the deploy identities their rights"
+stage "Give the identities their rights"
 say "Each deploy identity gets two roles, on its own resource group only:"
 step "'$DEPLOY_ROLE', a custom role with just what the infrastructure needs"
 step "the right to give the app identity its three data roles, and nothing else"
+say "Each app identity gets one role here, because a deploy may not grant it:"
+step "Monitoring Metrics Publisher, to send logs and traces to its own group's Application Insights"
 need "Create or update the role and its assignments?"
 ROLE_ID=$(deploy_role_id)
 if [[ -z "$ROLE_ID" ]]; then
@@ -477,7 +480,8 @@ for env in "${ENVIRONMENTS[@]}"; do
   APP_PRINCIPAL=$(identity_field "$(app_identity "$env")" "$env" principalId)
   assign "$env" "$DEPLOY_PRINCIPAL" "$ROLE_ID"
   assign "$env" "$DEPLOY_PRINCIPAL" "$RBAC_ADMIN" "$(grant_condition "$APP_PRINCIPAL")"
-  say "$env: the deploy identity has its two roles."
+  assign "$env" "$APP_PRINCIPAL" "$METRICS_PUBLISHER"
+  say "$env: the deploy identity has its two roles, and the app identity can send telemetry."
 done
 pause
 
@@ -552,6 +556,8 @@ for env in "${ENVIRONMENTS[@]}"; do
   check "it can grant only the three data roles, only to the app identity" \
     "$(az role assignment list --scope "$SCOPE" --query "[?principalId=='$DEPLOY_PRINCIPAL' && ends_with(roleDefinitionId, '$RBAC_ADMIN')].condition | [0]" --output tsv)" \
     "$(grant_condition "$APP_PRINCIPAL")"
+  check "the app identity can send telemetry" \
+    "$(assigned_roles "$APP_PRINCIPAL" | grep -cxF "$(printf '%s\t%s' "$SCOPE" "$METRICS_PUBLISHER")" || true)" 1
   check "GitHub has the right deploy identity" \
     "$(gh variable get AZURE_CLIENT_ID --env "$env" 2>/dev/null || true)" "$(identity_field "$DEPLOY" "$env" clientId)"
 done

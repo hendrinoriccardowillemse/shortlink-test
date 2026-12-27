@@ -110,7 +110,7 @@ describe("starting the app with rate-limit budgets", () => {
     expect(output).toContain('"listening"');
   });
 
-  it.each(["CLICKS_PER_MINUTE", "OWNER_PAGE_REQUESTS_PER_MINUTE"])(
+  it.each(["CLICKS_PER_MINUTE", "OWNER_PAGE_REQUESTS_PER_MINUTE", "CSP_REPORTS_PER_MINUTE"])(
     "exits rather than run without a limit when %s is not a whole number above 0",
     async (name) => {
       for (const value of ["", "0", "-5", "1.5", "1e9", "Infinity", "lots"]) {
@@ -122,4 +122,36 @@ describe("starting the app with rate-limit budgets", () => {
     },
     30_000,
   );
+});
+
+describe("starting the app with Application Insights", () => {
+  const KEY = "InstrumentationKey=44444444-4444-4444-8444-444444444444";
+
+  it("listens, and still writes its logs to stdout", async () => {
+    const { output } = await startWith({
+      ...COMPLETE_SETTINGS,
+      PORT: await freePort(),
+      APPLICATIONINSIGHTS_CONNECTION_STRING: `${KEY};IngestionEndpoint=https://127.0.0.1:1/;LiveEndpoint=https://127.0.0.1:1/;ApplicationId=55555555-5555-4555-8555-555555555555`,
+    });
+
+    expect(output).toContain('"listening"');
+  });
+
+  it("listens when the setting is empty, as when there is none", async () => {
+    const { output } = await startWith({ ...COMPLETE_SETTINGS, PORT: await freePort(), APPLICATIONINSIGHTS_CONNECTION_STRING: "" });
+
+    expect(output).toContain('"listening"');
+  });
+
+  it.each([
+    ["is malformed", "not-a-connection-string"],
+    ["names no endpoint, so telemetry would leave the region", KEY],
+    ["names an endpoint without https", `${KEY};IngestionEndpoint=http://127.0.0.1/`],
+  ])("exits without echoing the connection string when it %s", async (_, value) => {
+    const { code, output } = await startWith({ ...COMPLETE_SETTINGS, APPLICATIONINSIGHTS_CONNECTION_STRING: value });
+
+    expect(code).toBe(1);
+    expect(output).toContain("APPLICATIONINSIGHTS_CONNECTION_STRING is not a connection string");
+    expect(output).not.toContain(value);
+  });
 });

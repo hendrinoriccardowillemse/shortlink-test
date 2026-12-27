@@ -9,6 +9,7 @@ param identityClientId string
 param tableEndpoint string
 param linksTableName string
 param workspaceId string
+param telemetryConnectionString string
 param signInClientId string
 
 @secure()
@@ -109,6 +110,9 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
             { name: 'PUBLIC_HOST', value: publicHost }
             { name: 'CLICKS_PER_MINUTE', value: '120' }
             { name: 'OWNER_PAGE_REQUESTS_PER_MINUTE', value: '30' }
+            { name: 'CSP_REPORTS_PER_MINUTE', value: '20' }
+            // Not a secret: with key-based ingestion off, sending needs the app identity's role.
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: telemetryConnectionString }
           ]
           probes: [
             {

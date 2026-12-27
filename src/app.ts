@@ -5,6 +5,7 @@ import { createLinkService } from "./linkService.ts";
 import type { LinkStore } from "./linkStore.ts";
 import { errorFields, stdoutLog, type Log } from "./log.ts";
 import { checkOwner, type OwnerIdentity } from "./ownerGate.ts";
+import { readCspReport } from "./cspReport.ts";
 import { cookieFor, newToken, tokenFrom, tokenMatches } from "./csrf.ts";
 import { onlyValue, readForm } from "./form.ts";
 import {
@@ -16,7 +17,7 @@ import {
   type CreateProblem,
 } from "./ownerPage.ts";
 import { createRateLimiter } from "./rateLimiter.ts";
-import { send, sendClientError, sendOwnerPage } from "./respond.ts";
+import { CSP_REPORT_PATH, send, sendClientError, sendOwnerPage } from "./respond.ts";
 import { isShortCode } from "./shortCode.ts";
 
 /** How many requests one client may make in a minute, for each kind of request. */
@@ -25,6 +26,8 @@ export interface Budgets {
   clicks: number;
   /** Every request under the Owner page, signed in or not. */
   ownerPage: number;
+  /** Every request to the CSP report endpoint. */
+  cspReports: number;
 }
 
 export interface AppDependencies {
@@ -90,6 +93,7 @@ export function createApp({
   const audit = createAudit(log, clock);
   const limitClicks = createRateLimiter({ perMinute: budgets.clicks, clock });
   const limitOwnerPage = createRateLimiter({ perMinute: budgets.ownerPage, clock });
+  const limitCspReports = createRateLimiter({ perMinute: budgets.cspReports, clock });
   const ownOrigin = `https://${publicHost}`;
 
   const checkStorage = async () => {
@@ -237,11 +241,31 @@ export function createApp({
     send(response, 303, { Location: OWNER_PAGE });
   };
 
+  /** Takes a browser's report that a page's Content Security Policy was violated, and audits it (SR3, SR10). */
+  const cspReport = async (request: IncomingMessage, response: ServerResponse) => {
+    const budget = limitCspReports(request.headers);
+    if (!budget.allowed) return sendTooManyRequests(response, budget.retryAfterSeconds);
+    if (request.method !== "POST") return sendMethodNotAllowed(response, "POST");
+    const report = await readCspReport(request);
+    if ("problem" in report) {
+      const refuse = (status: number, reason: string) =>
+        send(response, status, { "Content-Type": TEXT, Connection: "close" }, reason);
+      if (report.problem === "too_large") return refuse(413, "Too large.\n");
+      if (report.problem === "not_a_report") return refuse(415, "Send a CSP violation report.\n");
+      return refuse(400, "Not a CSP violation report.\n");
+    }
+    for (const [directive, reports] of report.violations) {
+      audit({ action: "csp_violation_reported", outcome: "reported", directive, reports });
+    }
+    send(response, 204);
+  };
+
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     // Only the path is used as a path; never parse it as a URL, so `//host/...` can't be read as a host.
     const [path = "/", query = ""] = (request.url ?? "/").split(/\?(.*)/s, 2);
     // The Owner page's budget and gate come before anything else under its prefix, every method included.
     if (path === OWNER_PAGE || path.startsWith(`${OWNER_PAGE}/`)) return ownerPage(path, query, request, response);
+    if (path === CSP_REPORT_PATH) return cspReport(request, response);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
     if (path === "/health") return health(response);
     // HEAD and unknown Short codes count too, or a client could probe for Short codes without limit.

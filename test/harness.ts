@@ -11,6 +11,7 @@ import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClien
 import { inject } from "vitest";
 import { createApp, type Budgets } from "../src/app.ts";
 import type { Clock } from "../src/clock.ts";
+import type { Log } from "../src/log.ts";
 import { createTableLinkStore } from "../src/tableLinkStore.ts";
 import type { LinkStore } from "../src/linkStore.ts";
 
@@ -71,6 +72,8 @@ export interface HarnessOptions {
   storageUnreachable?: boolean;
   /** Other hosts the service answers on, besides PUBLIC_HOST. */
   ownHostAliases?: string[];
+  /** Where the app's log events go as well, such as telemetry. */
+  log?: Log;
   /** Each client's budgets per minute; roomy unless a test is about them. */
   budgets?: Partial<Budgets>;
 }
@@ -109,9 +112,12 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
     owner: OWNER,
     publicHost: PUBLIC_HOST,
-    budgets: { clicks: 1000, ownerPage: 1000, ...options.budgets },
+    budgets: { clicks: 1000, ownerPage: 1000, cspReports: 1000, ...options.budgets },
     ...(options.ownHostAliases ? { ownHostAliases: options.ownHostAliases } : {}),
-    log: (event, fields = {}) => logs.push(JSON.stringify({ event, ...fields })),
+    log: (event, fields = {}) => {
+      logs.push(JSON.stringify({ event, ...fields }));
+      options.log?.(event, fields);
+    },
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
