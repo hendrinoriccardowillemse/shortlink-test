@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { generateShortCode } from "../src/shortCode.ts";
 import {
   auditEvents,
+  insertAnswersLost,
   insertsBroken,
   openOwnerPage,
   ORIGIN,
   OWNER,
   postOwnerForm,
   PUBLIC_HOST,
+  readsBroken,
   seedDeletedShortLink,
   seedShortLink,
   signedInAs,
@@ -223,6 +225,15 @@ describe("Short codes", () => {
     expect((await harness.request("/Deleted1")).status).toBe(404);
   });
 
+  it("are drawn again when one is taken by another Short link with the same Destination and creation time", async () => {
+    harness = await startHarness({ generateShortCode: codes("Taken001", "Fresh001") });
+    await seedShortLink(harness, "Taken001", "https://example.org/same");
+
+    const response = await create(harness, "https://example.org/same");
+
+    expect(response.headers.get("location")).toBe("/owner?created=Fresh001");
+  });
+
   it("give up after a few taken ones, and the create fails with an error and creates nothing", async () => {
     harness = await startHarness({ generateShortCode: codes("Taken001") });
     await seedShortLink(harness, "Taken001", "https://example.org/taken");
@@ -406,6 +417,75 @@ describe("a create when storage fails", () => {
       { event: "audit", action: "short_link_created", actor: "Owner", outcome: "failed", time: "2026-05-01T08:30:00.000Z" },
     ]);
     expect(harness.logs.join("\n")).not.toContain("keep-me");
+  });
+});
+
+describe("a create whose answer from storage is lost", () => {
+  const SECRET = "https://example.org/private?token=Secret-Token-123";
+  const listed = async (h: Harness) => [...(await ownerPage(h)).matchAll(/<tr data-short-code="([^"]*)">/g)].map((row) => row[1]);
+
+  it("shows the Owner the new Short link, and is recorded as succeeded, when storage kept it", async () => {
+    harness = await startHarness({ storageFaults: insertAnswersLost(), generateShortCode: codes("New00001", "Second01") });
+
+    const response = await create(harness, SECRET);
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/owner?created=New00001");
+    expect((await harness.request("/New00001")).headers.get("location")).toBe(SECRET);
+    expect(await listed(harness)).toEqual(["New00001"]);
+    expect(auditEvents(harness)).toMatchObject([{ action: "short_link_created", outcome: "succeeded", shortCode: "New00001" }]);
+    expect(harness.logs.join("\n")).not.toContain("Secret-Token-123");
+  });
+
+  it("makes no second Short link when the storage client's own retry finds the Short code already kept", async () => {
+    const answers: number[] = [];
+    harness = await startHarness({
+      storageFaults: insertAnswersLost({ times: 1, answers }),
+      storageRetries: true,
+      generateShortCode: codes("New00001", "Second01"),
+    });
+
+    const response = await create(harness, SECRET);
+
+    // Kept, then refused as taken: the storage client really did send the same insert twice.
+    expect(answers.map((status) => (status < 300 ? "kept" : status))).toEqual(["kept", 409]);
+    expect(response.headers.get("location")).toBe("/owner?created=New00001");
+    expect(await listed(harness)).toEqual(["New00001"]);
+    expect(auditEvents(harness)).toMatchObject([{ action: "short_link_created", outcome: "succeeded", shortCode: "New00001" }]);
+  });
+
+  it("is never mistaken for another Short link that has its Short code, even with the same Destination and creation time", async () => {
+    harness = await startHarness({ storageFaults: insertAnswersLost(), generateShortCode: codes("Taken001") });
+    await seedShortLink(harness, "Taken001", SECRET);
+
+    const response = await create(harness, SECRET);
+
+    expect(response.status).toBe(503);
+    expect(auditEvents(harness)).toMatchObject([{ action: "short_link_created", outcome: "failed" }]);
+    expect(harness.logs.join("\n")).not.toContain("Secret-Token-123");
+  });
+
+  it.each([
+    ["the insert's answer is lost", { times: Infinity }, false],
+    ["the storage client's retry finds the Short code taken", { times: 1 }, true],
+  ])("is recorded as failed, and draws no second Short code, when %s and the Short link can't be read again", async (_, lost, storageRetries) => {
+    const drawn: string[] = [];
+    const next = codes("New00001", "Second01");
+    harness = await startHarness({
+      storageFaults: [...insertAnswersLost(lost), ...readsBroken()],
+      storageRetries,
+      generateShortCode: () => {
+        drawn.push(next());
+        return drawn.at(-1)!;
+      },
+    });
+
+    const response = await create(harness, SECRET);
+
+    expect(response.status).toBe(503);
+    expect(drawn).toEqual(["New00001"]);
+    expect(auditEvents(harness)).toMatchObject([{ action: "short_link_created", outcome: "failed" }]);
+    expect(harness.logs.join("\n")).not.toContain("Secret-Token-123");
   });
 });
 

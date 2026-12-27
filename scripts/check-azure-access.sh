@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Proves what an environment's deploy identity can and cannot do in Azure (#11, AC8 and
-# AC9). Run by .github/workflows/azure-access-check.yml, signed in as that identity.
+# AC9), and that no restore left the backup job able to change the Short links. Run by
+# .github/workflows/azure-access-check.yml, signed in as that identity.
 #
 #   check-azure-access.sh staging|production
 #
@@ -29,6 +30,8 @@ UAA_ROLE=18d7d88d-d35e-4fb5-a5c3-7773c20a72d9 # User Access Administrator
 BLOB_OWNER=b7e6dc6d-f1e8-4753-8033-0f276bb0955b
 TABLE_CONTRIBUTOR=0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3
 TABLE_READER=76199698-9eea-4c19-bc75-cec21354c6b6
+BLOB_CONTRIBUTOR=ba92f5b4-2d11-453d-a403-e96b0029c9fe
+METRICS_PUBLISHER=3913510d-42f4-4e42-8a64-420c390055eb
 
 FAILED=0
 pass() { echo "PASS  $1"; }
@@ -86,7 +89,8 @@ JSON
 SCOPE=$(az group show --name "$OWN_GROUP" --query id --output tsv 2>/dev/null)
 DEPLOY_PRINCIPAL=$(az identity show --name "id-shortlink-deploy-$ENVIRONMENT" --resource-group "$OWN_GROUP" --query principalId --output tsv 2>/dev/null)
 APP_PRINCIPAL=$(az identity show --name "id-shortlink-app-$ENVIRONMENT" --resource-group "$OWN_GROUP" --query principalId --output tsv 2>/dev/null)
-if [[ -z "$SCOPE" || -z "$DEPLOY_PRINCIPAL" || -z "$APP_PRINCIPAL" ]]; then
+BACKUP_PRINCIPAL=$(az identity show --name "id-shortlink-backup-$ENVIRONMENT" --resource-group "$OWN_GROUP" --query principalId --output tsv 2>/dev/null)
+if [[ -z "$SCOPE" || -z "$DEPLOY_PRINCIPAL" || -z "$APP_PRINCIPAL" || -z "$BACKUP_PRINCIPAL" ]]; then
   echo "FAIL  can't read $OWN_GROUP or its identities, so nothing was tested"
   exit 1
 fi
@@ -98,21 +102,37 @@ expect allowed "deploy to $OWN_GROUP"
 deploy_nothing "$OTHER_GROUP"
 expect refused "deploy to $OTHER_GROUP"
 
-echo "--- AC9: only the app's data roles, only for the app"
-must_not_grant "$DEPLOY_PRINCIPAL" "$TABLE_CONTRIBUTOR" "give itself access to the links"
+echo "--- AC9: only the app's and the backup job's data roles, each only for its own identity"
+must_not_grant "$DEPLOY_PRINCIPAL" "$TABLE_CONTRIBUTOR" "give itself access to the Short links"
 must_not_grant "$APP_PRINCIPAL" "$BLOB_OWNER" "give the app another Storage data role"
+must_not_grant "$APP_PRINCIPAL" "$BLOB_CONTRIBUTOR" "give the app access to the backups"
+must_not_grant "$BACKUP_PRINCIPAL" "$TABLE_CONTRIBUTOR" "let the backup job change the Short links"
+must_not_grant "$BACKUP_PRINCIPAL" "$BLOB_OWNER" "give the backup job another Storage data role"
 must_not_grant "$APP_PRINCIPAL" "$UAA_ROLE" "make the app a User Access Administrator"
 must_not_grant "$APP_PRINCIPAL" "$OWNER" "make the app an Owner"
 must_not_grant "$DEPLOY_PRINCIPAL" "$OWNER" "make itself an Owner"
 
 # Staging only: production's delete lock would stop the test role being removed again.
 if [[ "$ENVIRONMENT" == staging ]]; then
-  grant "$APP_PRINCIPAL" "$TABLE_READER"
-  expect allowed "give the app one of its own data roles"
+  grant "$BACKUP_PRINCIPAL" "$TABLE_READER"
+  expect allowed "give the backup job one of its own data roles"
   if [[ "$RESULT" == allowed ]]; then
     undo_grant
     expect allowed "take that role away again"
   fi
+fi
+
+echo "--- The backup job's own roles: a restore gives it one more, for that one run only"
+# At, above and below the resource group.
+BACKUP_ROLES=$(az rest --method get --query 'value[].properties.roleDefinitionId' --output tsv 2>/dev/null \
+  --url "https://management.azure.com$SCOPE/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&\$filter=principalId%20eq%20'$BACKUP_PRINCIPAL'" \
+  | tr -d '\r')
+if [[ -z "$BACKUP_ROLES" ]]; then
+  fail "can't read the backup job's roles"
+elif grep -qivE "/($TABLE_READER|$BLOB_CONTRIBUTOR|$METRICS_PUBLISHER)\$" <<<"$BACKUP_ROLES"; then
+  fail "the backup job holds a role it shouldn't. After a restore, take its Storage Table Data Contributor role away: README.md, \"Restoring a backup\""
+else
+  pass "the backup job holds only its own roles"
 fi
 
 echo "---"

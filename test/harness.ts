@@ -9,15 +9,16 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
 import { inject } from "vitest";
-import { createApp } from "../src/app.ts";
+import { createApp, type Budgets } from "../src/app.ts";
 import type { Clock } from "../src/clock.ts";
+import type { Log } from "../src/log.ts";
 import { createTableLinkStore } from "../src/tableLinkStore.ts";
 import type { LinkStore } from "../src/linkStore.ts";
 
 // Azurite's built-in development account. This key is published in Azurite's own
 // documentation and works only against the local emulator: it is not a secret.
-const AZURITE_ACCOUNT = "devstoreaccount1";
-const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+export const AZURITE_ACCOUNT = "devstoreaccount1";
+export const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
 /** Made-up IDs for the Owner in tests; the real ones are configuration and never committed. */
 export const OWNER = {
@@ -65,16 +66,24 @@ export interface HarnessOptions {
   generateShortCode?: () => string;
   /** Pipeline policies that make storage misbehave, the way a real network or service could. */
   storageFaults?: StorageFaults;
+  /** Let the storage client retry a failed request with its own defaults, as it does in production. */
+  storageRetries?: boolean;
   /** Point the app at a storage endpoint that refuses connections. */
   storageUnreachable?: boolean;
   /** Other hosts the service answers on, besides PUBLIC_HOST. */
   ownHostAliases?: string[];
+  /** Where the app's log events go as well, such as telemetry. */
+  log?: Log;
+  /** Each client's budgets per minute; roomy unless a test is about them. */
+  budgets?: Partial<Budgets>;
 }
 
 export interface Harness {
   baseUrl: string;
   /** The same link store the app uses, for seeding Short links. */
   linkStore: LinkStore;
+  /** The app's links table itself, for rows the app would never write and for the backup job. */
+  table: TableClient;
   /** Every log line the app wrote, as it would appear on stdout. */
   logs: string[];
   /** Sends a request (GET unless init says otherwise) without following redirects. */
@@ -82,10 +91,10 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFaults) =>
+export const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFaults, retries = false) =>
   new TableClient(endpoint, tableName, new AzureNamedKeyCredential(AZURITE_ACCOUNT, AZURITE_KEY), {
     allowInsecureConnection: true,
-    retryOptions: { maxRetries: 0 },
+    ...(retries ? {} : { retryOptions: { maxRetries: 0 } }),
     ...(additionalPolicies ? { additionalPolicies } : {}),
   });
 
@@ -96,15 +105,19 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   if (!options.storageUnreachable) await tableClient(endpoint, tableName).createTable();
 
   const logs: string[] = [];
-  const linkStore = createTableLinkStore(tableClient(endpoint, tableName, options.storageFaults));
+  const linkStore = createTableLinkStore(tableClient(endpoint, tableName, options.storageFaults, options.storageRetries));
   const server = createApp({
     linkStore,
     clock: options.clock ?? (() => new Date("2026-01-01T00:00:00Z")),
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
     owner: OWNER,
     publicHost: PUBLIC_HOST,
+    budgets: { clicks: 1000, ownerPage: 1000, cspReports: 1000, ...options.budgets },
     ...(options.ownHostAliases ? { ownHostAliases: options.ownHostAliases } : {}),
-    log: (event, fields = {}) => logs.push(JSON.stringify({ event, ...fields })),
+    log: (event, fields = {}) => {
+      logs.push(JSON.stringify({ event, ...fields }));
+      options.log?.(event, fields);
+    },
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -112,6 +125,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   return {
     baseUrl,
     linkStore,
+    table: tableClient(endpoint, tableName),
     logs,
     request: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
     close: () =>
@@ -238,7 +252,7 @@ export function insertsBroken(): StorageFaults {
 }
 
 /** Every read of one Short link fails, as if storage answered 503 Server Busy. */
-export function readsBroken(): StorageFaults {
+export function readsBroken(): NonNullable<StorageFaults> {
   return [
     {
       position: "perCall",
@@ -266,6 +280,31 @@ export function deleteAnswersLost(): StorageFaults {
           const response = await next(request);
           if (request.method === "PUT") throw new RestError("socket hang up", { code: "ECONNRESET", request });
           return response;
+        },
+      },
+    },
+  ];
+}
+
+/**
+ * Storage answers the next `times` inserts, but each answer is lost on the way back. It sits below the
+ * storage client's own retry, so the client sees a dropped connection and retries if it is allowed to.
+ * `answers` collects the status storage gave each insert, lost or not.
+ */
+export function insertAnswersLost({ times = Infinity, answers = [] }: { times?: number; answers?: number[] } = {}): NonNullable<StorageFaults> {
+  let left = times;
+  return [
+    {
+      position: "perRetry",
+      policy: {
+        name: "insertAnswersLost",
+        sendRequest: async (request, next) => {
+          const response = await next(request);
+          if (request.method !== "POST") return response;
+          answers.push(response.status);
+          if (left <= 0) return response;
+          left--;
+          throw new RestError("socket hang up", { code: "ECONNRESET", request });
         },
       },
     },

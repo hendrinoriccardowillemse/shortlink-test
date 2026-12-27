@@ -15,12 +15,26 @@ export type WorkingLink = StoredLink & { destination: string };
 export const isWorking = (link: StoredLink): link is WorkingLink =>
   link.deletedAt === undefined && link.destination !== undefined;
 
+/** A row that isn't a well-formed Short link; its Short code, if its key is one, is still used up. */
+export interface MalformedRow {
+  malformed: true;
+  shortCode?: string;
+}
+
 export interface LinkStore {
-  /** Inserts the Short link; false if its Short code already exists, deleted ones included. */
+  /**
+   * Inserts the Short link; false if its Short code already belongs to another, deleted ones included.
+   * True whenever storage kept it, even if storage's answer was lost. Rejects if it wasn't kept, or
+   * if storage can't say.
+   */
   insertIfAbsent(link: StoredLink): Promise<boolean>;
   get(shortCode: string): Promise<StoredLink | undefined>;
   /** The Short links that still work (not deleted), newest first. */
   list(): Promise<StoredLink[]>;
+  /** Every row, deleted Short links and malformed rows included, for the backup. */
+  rows(): AsyncIterable<StoredLink | MalformedRow>;
+  /** Whether the links table holds no row at all, not even a malformed one. */
+  isEmpty(): Promise<boolean>;
   /** Adds one Click to the Click total. False if it could not be added (the Click is dropped). */
   addClick(shortCode: string): Promise<boolean>;
   /**

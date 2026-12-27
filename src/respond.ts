@@ -2,10 +2,10 @@
 // `Cache-Control: no-store`, and a caller can't override either.
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { CSP_REPORT_PATH } from "./routes.ts";
 
 // No page here loads anything but the Owner page's own script, so the policy allows nothing
-// else, and any violation is reported to the report endpoint (SR3; the endpoint itself is #8).
-const CSP_REPORT_PATH = "/csp-report";
+// else, and any violation is reported to the report endpoint (SR3).
 const REPORTING = `report-uri ${CSP_REPORT_PATH}; report-to csp`;
 const DEFAULT_CSP = `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; ${REPORTING}`;
 // The Owner page posts its create form to itself and loads its copy button's script from

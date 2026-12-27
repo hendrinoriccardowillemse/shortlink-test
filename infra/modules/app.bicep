@@ -9,6 +9,7 @@ param identityClientId string
 param tableEndpoint string
 param linksTableName string
 param workspaceId string
+param telemetryConnectionString string
 param signInClientId string
 
 @secure()
@@ -107,6 +108,11 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
             { name: 'OWNER_OBJECT_ID', value: ownerObjectId }
             { name: 'OWNER_TENANT_ID', value: ownerTenantId }
             { name: 'PUBLIC_HOST', value: publicHost }
+            { name: 'CLICKS_PER_MINUTE', value: '120' }
+            { name: 'OWNER_PAGE_REQUESTS_PER_MINUTE', value: '30' }
+            { name: 'CSP_REPORTS_PER_MINUTE', value: '20' }
+            // Not a secret: with key-based ingestion off, sending needs the app identity's role.
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: telemetryConnectionString }
           ]
           probes: [
             {
@@ -123,7 +129,8 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
               failureThreshold: 3
             }
             {
-              // A new version gets no traffic until it can reach storage.
+              // A new version gets no traffic until it can reach storage. The app reuses a storage
+              // check for 3 seconds, so keep the period longer than that.
               type: 'Readiness'
               httpGet: { path: '/health', port: 8080 }
               periodSeconds: 5
@@ -194,3 +201,5 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2026-01-01' = {
 }
 
 output publicHost string = publicHost
+output appId string = app.id
+output hostingId string = hosting.id
