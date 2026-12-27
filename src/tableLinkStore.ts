@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { RestError, type TableClient } from "@azure/data-tables";
 import { isWorking, type LinkStore, type StoredLink } from "./linkStore.ts";
 import { isShortCode } from "./shortCode.ts";
@@ -12,6 +13,8 @@ interface LinkEntity {
   clickTotal: number;
   createdAt: Date;
   deletedAt?: Date;
+  /** Random, new for each insert: tells this insert's row from any other Short link's. Gone once deleted. */
+  insertId?: string;
 }
 
 const statusOf = (error: unknown) => (error instanceof RestError ? error.statusCode : undefined);
@@ -56,6 +59,7 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
 
   return {
     async insertIfAbsent(link) {
+      const insertId = randomUUID();
       try {
         await table.createEntity<LinkEntity>({
           partitionKey: link.shortCode,
@@ -64,9 +68,17 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
           createdAt: link.createdAt,
           ...(link.destination !== undefined ? { destination: link.destination } : {}),
           ...(link.deletedAt !== undefined ? { deletedAt: link.deletedAt } : {}),
+          insertId,
         });
         return true;
       } catch (error) {
+        // Storage can keep an insert and lose its answer, and the client's own retry then gets a 409
+        // for the row it just made. So neither means "not inserted" until the row says whose it is.
+        // If that can't be read, a 409 is an error too: another Short code could make a second Short link.
+        const kept = await read(link.shortCode).catch(() => {
+          throw error;
+        });
+        if (kept?.insertId === insertId) return true;
         if (statusOf(error) === 409) return false;
         throw error;
       }
