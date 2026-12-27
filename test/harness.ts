@@ -6,7 +6,6 @@
 // test of a dropped Click, and Azurite can't be made to fail on demand. These act
 // on the Table Storage REST protocol (update verbs, If-Match), not on app code.
 import { randomUUID } from "node:crypto";
-import type { AddressInfo } from "node:net";
 import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
 import { inject } from "vitest";
 import { createApp, type Budgets } from "../src/app.ts";
@@ -14,6 +13,7 @@ import type { Clock } from "../src/clock.ts";
 import type { Log } from "../src/log.ts";
 import { createTableLinkStore } from "../src/tableLinkStore.ts";
 import type { LinkStore } from "../src/linkStore.ts";
+import { listenOnFreePort } from "./ports.ts";
 
 // Azurite's built-in development account. This key is published in Azurite's own
 // documentation and works only against the local emulator: it is not a secret.
@@ -119,8 +119,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
       options.log?.(event, fields);
     },
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const baseUrl = `http://127.0.0.1:${await listenOnFreePort(server)}`;
 
   return {
     baseUrl,
