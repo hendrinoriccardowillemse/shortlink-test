@@ -16,8 +16,8 @@ import type { LinkStore } from "../src/linkStore.ts";
 
 // Azurite's built-in development account. This key is published in Azurite's own
 // documentation and works only against the local emulator: it is not a secret.
-const AZURITE_ACCOUNT = "devstoreaccount1";
-const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+export const AZURITE_ACCOUNT = "devstoreaccount1";
+export const AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
 /** Made-up IDs for the Owner in tests; the real ones are configuration and never committed. */
 export const OWNER = {
@@ -79,6 +79,8 @@ export interface Harness {
   baseUrl: string;
   /** The same link store the app uses, for seeding Short links. */
   linkStore: LinkStore;
+  /** The app's links table itself, for rows the app would never write and for the backup job. */
+  table: TableClient;
   /** Every log line the app wrote, as it would appear on stdout. */
   logs: string[];
   /** Sends a request (GET unless init says otherwise) without following redirects. */
@@ -86,7 +88,7 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFaults, retries = false) =>
+export const tableClient = (endpoint: string, tableName: string, additionalPolicies?: StorageFaults, retries = false) =>
   new TableClient(endpoint, tableName, new AzureNamedKeyCredential(AZURITE_ACCOUNT, AZURITE_KEY), {
     allowInsecureConnection: true,
     ...(retries ? {} : { retryOptions: { maxRetries: 0 } }),
@@ -117,6 +119,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   return {
     baseUrl,
     linkStore,
+    table: tableClient(endpoint, tableName),
     logs,
     request: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
     close: () =>
