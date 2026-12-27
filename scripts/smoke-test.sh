@@ -10,6 +10,9 @@
 # Needs OWNER_OBJECT_ID, OWNER_TENANT_ID and SMOKE_TEST_SHORT_CODE. Without the last one it
 # still runs every other check, then fails: README.md, "The smoke-test Short link".
 #
+# Exit codes: 0, every check passed; 1, a check failed; 2, a setting is missing or malformed; 3, the
+# Owner page is open to anyone, so the caller must take the app offline.
+#
 # These logs are public. GitHub hides only the exact object ID, not the encoded header that
 # holds it, so nothing here prints the forged headers, or any answer to them but its status.
 
@@ -74,6 +77,11 @@ forged_headers() {
 read -r STATUS LOCATION < <(forged_headers | answer /owner; echo)
 if [[ "$STATUS" == 302 && "$LOCATION" == "$URL/.auth/login/aad?post_login_redirect_uri=%2Fowner" ]]; then
   pass "a forged Owner is redirected to sign in"
+elif [[ "$STATUS" == 200 ]]; then
+  # The Owner page itself. Nothing else answers 200 there: not the platform, a busy app or a cold
+  # start. So stop at once, and say no more than this while it is still open.
+  fail "the sign-in check: see \"Smoke tests\" in README.md"
+  exit 3
 else
   [[ "$STATUS" == 000 ]] && STATUS="no answer"
   fail "a forged Owner gets $STATUS from the Owner page, not a redirect to sign in"

@@ -7,7 +7,8 @@
 #   deploy-azure.sh staging|production
 #
 # Needs AZURE_RESOURCE_GROUP, and the settings infra/env/<environment>.bicepparam and
-# smoke-test.sh read. A failed smoke test fails the deploy, but the new version stays live.
+# smoke-test.sh read. A failed smoke test fails the deploy, but the new version stays live,
+# unless the test finds the Owner page open to anyone: then this takes the app offline.
 # IDs are cut from Azure's messages, because this repo's logs are public.
 
 set -euo pipefail
@@ -46,4 +47,17 @@ while :; do
   sleep 10
 done
 
-bash "$HERE/smoke-test.sh" "https://$HOST"
+SMOKE_TEST=0
+bash "$HERE/smoke-test.sh" "https://$HOST" || SMOKE_TEST=$?
+(( SMOKE_TEST == 3 )) || exit "$SMOKE_TEST"
+
+# Without ingress nothing reaches the app. The next deploy turns it on again (README.md, "Smoke tests").
+for _ in 1 2 3; do
+  if azure containerapp ingress disable --name "ca-shortlink-$ENVIRONMENT" --resource-group "$AZURE_RESOURCE_GROUP" --output none; then
+    echo "The app is offline: see \"Smoke tests\" in README.md" >&2
+    exit 3
+  fi
+  sleep "${OFFLINE_RETRY_SECONDS:-10}"
+done
+echo "Take the app offline by hand now: see \"Smoke tests\" in README.md" >&2
+exit 3

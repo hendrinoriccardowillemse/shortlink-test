@@ -1,23 +1,17 @@
 // The smoke test the pipeline runs after each deploy (scripts/smoke-test.sh), run here as a real
 // process against the real app. The platform's ingress is played by a small proxy, which strips
 // client-supplied principal headers as Azure does; leave it out and the forged Owner gets in.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { BASH } from "./bash.ts";
 import { clickTotalOf, OWNER, seedDeletedShortLink, seedShortLink, startHarness, type Harness, type HarnessOptions } from "./harness.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/smoke-test.sh", import.meta.url));
 const SHORT_CODE = "Smoke123";
 const SMOKE_DESTINATION = "https://example.com/";
-
-// On Windows a bare "bash" can be WSL's, which can't see this process's local servers.
-const BASH =
-  process.platform === "win32"
-    ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
-    : "bash";
 
 const SETTINGS = {
   OWNER_OBJECT_ID: OWNER.objectId,
@@ -112,15 +106,18 @@ describe("the smoke test after a deploy", () => {
 });
 
 describe("the smoke test's forged Owner (AC5)", () => {
-  it("gets in, and fails the deploy, when no platform strips its principal headers", async () => {
+  // The forged headers are good enough to be taken for the Owner, so the app is open to anyone.
+  it("gets in when no platform strips its principal headers, which has an exit code of its own", async () => {
     const app = await deployedApp();
 
     const { code, output } = await smokeTest(app.baseUrl);
 
-    expect(code).toBe(1);
-    // 200, not 403: the forged headers are good enough to be taken for the Owner.
-    expect(output).toContain("FAIL  a forged Owner gets 200 from the Owner page, not a redirect to sign in");
-    expect(output).toContain("1 check(s) failed");
+    expect(code).toBe(3);
+    // Public, and written while the hole is still open: it doesn't say what got in.
+    expect(output).toContain("FAIL  the sign-in check: see \"Smoke tests\" in README.md");
+    expect(output).not.toMatch(/forged|200 from/);
+    // It stops there, so that nothing delays taking the app offline.
+    expect(output).not.toContain("Short link");
   });
 
   it("sends every header the platform would, and no cookie", async () => {
