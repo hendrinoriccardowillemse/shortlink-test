@@ -16,7 +16,15 @@ import {
 } from "./ownerPage.ts";
 import { createRateLimiter } from "./rateLimiter.ts";
 import { send, sendClientError, sendOwnerPage } from "./respond.ts";
-import { COPY_SCRIPT_PATH, CSP_REPORT_PATH, HEALTH_PATH, OWNER_PAGE_PATH, OWNER_SHORT_LINKS_PATH, shortCodeToDelete } from "./routes.ts";
+import {
+  COPY_SCRIPT_PATH,
+  CSP_REPORT_PATH,
+  HEALTH_PATH,
+  OWNER_PAGE_PATH,
+  OWNER_SHORT_LINKS_PATH,
+  ROBOTS_PATH,
+  shortCodeToDelete,
+} from "./routes.ts";
 import { isShortCode } from "./shortCode.ts";
 
 /** How many requests one client may make in a minute, for each kind of request. */
@@ -51,6 +59,9 @@ const NOT_FOUND_PAGE = `<!DOCTYPE html>
 <body><h1>Not found</h1><p>This Short link doesn't go anywhere.</p></body>
 </html>
 `;
+
+// Only a request: a bot that ignores it is a Visitor like any other.
+const ROBOTS_TXT = "User-agent: *\nDisallow: /\n";
 
 // Shorter than the 5 seconds between the platform's readiness probes, so no two probes share a check. A
 // probe can still get the check of another request, up to this old.
@@ -293,6 +304,7 @@ export function createApp({
     const budget = limitClicks(request.headers);
     if (!budget.allowed) return sendTooManyRequests(response, budget.retryAfterSeconds);
     if (!isGetOrHead(request)) return sendMethodNotAllowed(response);
+    if (path === ROBOTS_PATH) return send(response, 200, { "Content-Type": TEXT }, ROBOTS_TXT);
     const shortCode = path.slice(1);
     // Only a GET sends a Visitor on, so only a GET is a Click; HEAD is a preview.
     const destination = !isShortCode(shortCode)

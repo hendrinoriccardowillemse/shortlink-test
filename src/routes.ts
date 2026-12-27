@@ -4,6 +4,7 @@ import { isShortCode } from "./shortCode.ts";
 
 export const HEALTH_PATH = "/health";
 export const CSP_REPORT_PATH = "/csp-report";
+export const ROBOTS_PATH = "/robots.txt";
 export const OWNER_PAGE_PATH = "/owner";
 export const OWNER_SHORT_LINKS_PATH = `${OWNER_PAGE_PATH}/links`;
 export const COPY_SCRIPT_PATH = `${OWNER_PAGE_PATH}/copy.js`;
