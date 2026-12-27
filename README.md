@@ -24,3 +24,20 @@ git config core.hooksPath .githooks   # once per clone, to turn the hook on
 ## Configuration
 
 Configuration comes from the environment; see `.env.example`. None of it is secret: the app reaches Table Storage through its managed identity and holds no keys.
+
+## Backup job
+
+The same image runs the backup job. It exits 0 only if everything went well, and it never logs a Destination.
+
+```sh
+node dist/backup.js export                             # every row of the links table, to links-<UTC date>.jsonl
+node dist/backup.js restore links-2026-12-27.jsonl     # that backup, into an empty links table
+```
+
+**Export** never overwrites a backup, so a second one on the same UTC day fails and changes nothing. If a row is malformed, the rest is still backed up, its Short code stays used up, and the job logs `backup_incomplete` and exits 1 every night until the row is fixed.
+
+**Restore** checks the whole backup before it writes anything, and refuses a links table that isn't empty or doesn't exist.
+
+- Don't create Short links until it has finished.
+- A Short link deleted after the backup was made works again after a restore: delete it again.
+- If it stops part-way (`restore_stopped`), the table holds part of the backup. Empty the table, then restore again.
