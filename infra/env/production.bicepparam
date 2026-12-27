@@ -9,3 +9,4 @@ param containerImage = contains(image, '@sha256:') ? image : fail('CONTAINER_IMA
 param signInClientId = readEnvironmentVariable('SIGN_IN_CLIENT_ID')
 param ownerObjectId = readEnvironmentVariable('OWNER_OBJECT_ID')
 param ownerTenantId = readEnvironmentVariable('OWNER_TENANT_ID')
+param ownerEmail = readEnvironmentVariable('OWNER_EMAIL')
