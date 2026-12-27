@@ -8,6 +8,11 @@ export const LOG_FIELD_NAMES = [
   "statusCode",
   "attempt",
   "port",
+  // The backup job.
+  "backup",
+  "rows",
+  "malformedRows",
+  "restoredRows",
   // Audit events.
   "action",
   "actor",

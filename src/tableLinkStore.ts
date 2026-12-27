@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RestError, type TableClient } from "@azure/data-tables";
-import { isWorking, type LinkStore, type StoredLink } from "./linkStore.ts";
+import { isWorking, type LinkStore, type MalformedRow, type StoredLink } from "./linkStore.ts";
 import { isShortCode } from "./shortCode.ts";
 
 // One entity per Short code: the Short code is the partition key, so a lookup is a single key read.
@@ -41,6 +41,12 @@ const storedLinkOf = (entity: LinkEntity): StoredLink => ({
   ...(entity.destination !== undefined ? { destination: entity.destination } : {}),
   ...(entity.deletedAt !== undefined ? { deletedAt: entity.deletedAt } : {}),
 });
+
+const toRow = (entity: LinkEntity): StoredLink | MalformedRow => {
+  // Only a row under ROW_KEY takes up a Short code: that is the key create inserts.
+  if (entity.rowKey !== ROW_KEY || !isShortCode(entity.partitionKey)) return { malformed: true };
+  return toStoredLink(entity) ?? { malformed: true, shortCode: entity.partitionKey };
+};
 
 export interface TableLinkStoreOptions {
   /** How many times one Click tries its ETag-guarded update before it is dropped. */
@@ -96,6 +102,16 @@ export function createTableLinkStore(table: TableClient, { clickAttempts = 5 }: 
         if (link && isWorking(link)) working.push(link);
       }
       return working.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    },
+
+    async *rows() {
+      for await (const entity of table.listEntities<LinkEntity>()) yield toRow(entity);
+    },
+
+    async isEmpty() {
+      // Storage may answer an empty page and still have more, so ask for rows, not for the first page.
+      for await (const _ of table.listEntities({ queryOptions: { select: ["PartitionKey"] } })) return false;
+      return true;
     },
 
     async addClick(shortCode) {
