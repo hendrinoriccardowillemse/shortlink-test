@@ -26,6 +26,8 @@ import {
 
 const NIGHT = new Date("2026-12-27T00:30:00Z");
 const BACKUP = "links-2026-12-27.jsonl";
+/** What the operator says when no Short link was deleted since the backup. */
+const NONE_DELETED = "--deleted=none";
 const SECRET = "https://secret.example/?token=hunter2";
 
 const open: Harness[] = [];
@@ -98,7 +100,8 @@ async function job(
   });
   const output = logs.join("\n");
   expect(output).not.toContain("hunter2");
-  return { code, output };
+  const audited = logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter(({ event }) => event === "audit");
+  return { code, output, audited };
 }
 
 const blobNames = async (container: ContainerClient) => {
@@ -212,7 +215,7 @@ describe("exporting a backup", () => {
     expect((await job(["export"], harness, container, { faults })).code).toBe(0);
 
     const restored = await service();
-    expect((await job(["restore", BACKUP], restored, container)).code).toBe(0);
+    expect((await job(["restore", BACKUP, NONE_DELETED], restored, container)).code).toBe(0);
     expect((await restored.request("/BBBBBBBB")).status).toBe(302);
     expect((await restored.request("/CCCCCCCC")).status).toBe(404);
     expect(await clickTotalOf(restored, "DDDDDDDD")).toBe(1);
@@ -292,7 +295,7 @@ describe("exporting a backup", () => {
     expect(await textOf(container)).not.toContain("hunter2");
 
     const restored = await service({ generateShortCode: () => "BBBBBBBB" });
-    expect((await job(["restore", BACKUP], restored, container)).code).toBe(0);
+    expect((await job(["restore", BACKUP, NONE_DELETED], restored, container)).code).toBe(0);
     expect((await restored.request("/AAAAAAAA")).headers.get("location")).toBe("https://a.example/");
     expect((await restored.request("/BBBBBBBB")).status).toBe(404);
     const { cookie, token } = await openOwnerPage(restored);
@@ -313,7 +316,7 @@ describe("restoring a backup", () => {
     expect((await job(["export"], lost, container)).code).toBe(0);
 
     const restored = await service({ generateShortCode: () => "DDDDDDDD" });
-    expect((await job(["restore", BACKUP], restored, container)).code).toBe(0);
+    expect((await job(["restore", BACKUP, NONE_DELETED], restored, container)).code).toBe(0);
 
     const followed = await restored.request("/AAAAAAAA");
     expect(followed.status).toBe(302);
@@ -332,13 +335,61 @@ describe("restoring a backup", () => {
     expect(await created.text()).toContain("No free Short code was found");
   });
 
+  it("keeps the Short links deleted since the backup deleted, and their Short codes used", async () => {
+    const lost = await service();
+    await seedShortLink(lost, "AAAAAAAA", SECRET, { clickTotal: 3, createdAt: new Date("2026-03-01T10:00:00Z") });
+    await seedShortLink(lost, "BBBBBBBB", "https://b.example/");
+    await seedDeletedShortLink(lost, "DDDDDDDD");
+    const { container } = await backupContainer();
+    await job(["export"], lost, container);
+
+    // CCCCCCCC was made and deleted after the backup, so only the operator knows of it.
+    let next = "AAAAAAAA";
+    const restored = await service({ generateShortCode: () => next });
+    const restoredAt = new Date("2026-12-28T09:00:00Z");
+    const deleted = "--deleted=AAAAAAAA,CCCCCCCC,DDDDDDDD,AAAAAAAA";
+    const { code, output } = await job(["restore", BACKUP, deleted], restored, container, { clock: () => restoredAt });
+
+    expect(code).toBe(0);
+    expect(output).toContain('"deletedSince":3');
+    expect(output).toContain('"notInBackup":1');
+    expect((await restored.request("/BBBBBBBB")).status).toBe(302);
+    for (next of ["AAAAAAAA", "CCCCCCCC", "DDDDDDDD"]) {
+      expect((await restored.request(`/${next}`)).status).toBe(404);
+      const { cookie, token } = await openOwnerPage(restored);
+      const created = await postOwnerForm(restored, "/owner/links", { cookie, fields: { csrf: token, destination: "https://z.example/" } });
+      expect(await created.text()).toContain("No free Short code was found");
+    }
+    // Nothing of the deleted Short link is written, not even for a moment.
+    expect(await restored.linkStore.get("AAAAAAAA")).toEqual({
+      shortCode: "AAAAAAAA", clickTotal: 0, createdAt: new Date("2026-03-01T10:00:00Z"), deletedAt: restoredAt,
+    });
+    // One the backup already has as deleted keeps its times.
+    expect((await restored.linkStore.get("DDDDDDDD"))?.deletedAt).toEqual(new Date("2026-02-02T00:00:00Z"));
+  });
+
+  it.each(["", "AAAAAAA", "AAAAAAAA,", "AAAAAAAA, BBBBBBBB", "AAAAAAAA,none", "NONE", "hunter2!"])(
+    "refuses %j as the Short codes deleted since, before writing anything and without echoing it",
+    async (codes) => {
+      const harness = await service();
+      const { container } = await backupContainer();
+      await put(container, jsonl(HEADER, ROW));
+
+      const { code, output } = await job(["restore", BACKUP, `--deleted=${codes}`], harness, container);
+
+      expect(code).toBe(1);
+      expect(output).toContain("separated by commas, or none");
+      expect(await isEmpty(harness)).toBe(true);
+    },
+  );
+
   it("refuses a links table that isn't empty, and changes nothing in it", async () => {
     const harness = await service();
     await seedDeletedShortLink(harness, "ZZZZZZZZ");
     const { container } = await backupContainer();
     await put(container, jsonl(HEADER, ROW));
 
-    const { code, output } = await job(["restore", BACKUP], harness, container);
+    const { code, output } = await job(["restore", BACKUP, NONE_DELETED], harness, container);
 
     expect(code).toBe(1);
     expect(output).toContain("is not empty");
@@ -351,7 +402,7 @@ describe("restoring a backup", () => {
     const { container } = await backupContainer();
     await put(container, jsonl(HEADER, ROW));
 
-    expect((await job(["restore", BACKUP], harness, container)).code).toBe(1);
+    expect((await job(["restore", BACKUP, NONE_DELETED], harness, container)).code).toBe(1);
   });
 
   it("refuses a table whose first page is empty but has more", async () => {
@@ -369,7 +420,7 @@ describe("restoring a backup", () => {
       return { ...response, bodyAsText: '{"value":[]}' };
     });
 
-    const { code, output } = await job(["restore", BACKUP], harness, container, { faults });
+    const { code, output } = await job(["restore", BACKUP, NONE_DELETED], harness, container, { faults });
 
     expect(first).toBe(false);
     expect(code).toBe(1);
@@ -386,13 +437,13 @@ describe("restoring a backup", () => {
         ? Promise.reject(new RestError(`no ${SECRET}`, { statusCode: 503, request }))
         : next(request));
 
-    const { code, output } = await job(["restore", BACKUP], harness, container, { faults });
+    const { code, output } = await job(["restore", BACKUP, NONE_DELETED], harness, container, { faults });
 
     expect(code).toBe(1);
     expect(output).toContain('"restoredRows":1');
     expect(output).toContain('"rows":2');
     expect(output).toContain("Empty it");
-    expect((await job(["restore", BACKUP], harness, container)).output).toContain("is not empty");
+    expect((await job(["restore", BACKUP, NONE_DELETED], harness, container)).output).toContain("is not empty");
   });
 
   it("carries on when a row was kept and only storage's answer was lost", async () => {
@@ -400,7 +451,7 @@ describe("restoring a backup", () => {
     const { container } = await backupContainer();
     await put(container, jsonl(HEADER, ROW));
 
-    expect((await job(["restore", BACKUP], harness, container, { faults: insertAnswersLost() })).code).toBe(0);
+    expect((await job(["restore", BACKUP, NONE_DELETED], harness, container, { faults: insertAnswersLost() })).code).toBe(0);
     expect((await harness.request("/AAAAAAAA")).status).toBe(302);
   });
 
@@ -417,7 +468,7 @@ describe("restoring a backup", () => {
       return next(request);
     });
 
-    expect((await job(["restore", BACKUP], harness, container, { faults })).code).toBe(1);
+    expect((await job(["restore", BACKUP, NONE_DELETED], harness, container, { faults })).code).toBe(1);
     expect((await harness.request("/AAAAAAAA")).headers.get("location")).toBe("https://mine.example/");
   });
 
@@ -442,7 +493,7 @@ describe("restoring a backup", () => {
     const { container } = await backupContainer();
     await put(container, text);
 
-    const { code, output } = await job(["restore", BACKUP], harness, container);
+    const { code, output } = await job(["restore", BACKUP, NONE_DELETED], harness, container);
 
     expect(code).toBe(1);
     expect(output).toContain("not a usable backup");
@@ -455,7 +506,7 @@ describe("restoring a backup", () => {
     // One byte over 64 MiB.
     await put(container, "x".repeat(64 * 1024 * 1024 + 1));
 
-    const { code, output } = await job(["restore", BACKUP], harness, container);
+    const { code, output } = await job(["restore", BACKUP, NONE_DELETED], harness, container);
 
     expect(code).toBe(1);
     expect(output).toContain("larger than");
@@ -466,7 +517,7 @@ describe("restoring a backup", () => {
     async (name) => {
       const { container } = await backupContainer();
 
-      const { code, output } = await job(["restore", name], await service(), container);
+      const { code, output } = await job(["restore", name, NONE_DELETED], await service(), container);
 
       expect(code).toBe(1);
       expect(output).toContain("links-YYYY-MM-DD.jsonl");
@@ -476,14 +527,14 @@ describe("restoring a backup", () => {
   it("fails when there is no such backup, or it can't be read", async () => {
     const { container, faulty } = await backupContainer(() => "busy");
 
-    const missing = await job(["restore", BACKUP], await service(), container);
+    const missing = await job(["restore", BACKUP, NONE_DELETED], await service(), container);
     expect(missing.code).toBe(1);
     expect(missing.output).toContain("no such backup");
-    expect((await job(["restore", BACKUP], await service(), faulty)).code).toBe(1);
+    expect((await job(["restore", BACKUP, NONE_DELETED], await service(), faulty)).code).toBe(1);
   });
 });
 
-it.each([[[]], [["hunter2"]], [["export", "extra"]], [["restore"]], [["restore", BACKUP, "extra"]]])(
+it.each([[[]], [["hunter2"]], [["export", "extra"]], [["restore"]], [["restore", BACKUP, "hunter2"]], [["restore", BACKUP, NONE_DELETED, "extra"]]])(
   "refuses the arguments %j",
   async (args) => {
     const { container } = await backupContainer();
@@ -495,3 +546,41 @@ it.each([[[]], [["hunter2"]], [["export", "extra"]], [["restore"]], [["restore",
     expect(await blobNames(container)).toEqual([]);
   },
 );
+
+describe("the audit events of the backup job", () => {
+  const event = { event: "audit", time: NIGHT.toISOString() };
+
+  it("record each export and restore that worked, with the backup's name", async () => {
+    const harness = await service();
+    await seedShortLink(harness, "AAAAAAAA", SECRET);
+    const { container } = await backupContainer();
+
+    const exported = await job(["export"], harness, container);
+    const restored = await job(["restore", BACKUP, "--deleted=BBBBBBBB"], await service(), container);
+
+    expect(exported.audited).toEqual([
+      { ...event, action: "backup_exported", outcome: "succeeded", backup: BACKUP, rows: 1, malformedRows: 0 },
+    ]);
+    expect(restored.audited).toEqual([
+      { ...event, action: "backup_restored", outcome: "succeeded", backup: BACKUP, rows: 2, malformedRows: 0, deletedSince: 1, notInBackup: 1 },
+    ]);
+  });
+
+  it("record one that failed, or left rows out, as failed", async () => {
+    const harness = await service();
+    await harness.table.createEntity({ partitionKey: "BBBBBBBB", rowKey: "", destination: SECRET, clickTotal: "many" });
+    const { container } = await backupContainer();
+
+    expect((await job(["export"], harness, container)).audited).toEqual([
+      { ...event, action: "backup_exported", outcome: "failed", backup: BACKUP, rows: 1, malformedRows: 1 },
+    ]);
+    // That day's backup is there already.
+    const later = new Date("2026-12-27T09:00:00Z");
+    expect((await job(["export"], harness, container, { clock: () => later })).audited).toEqual([
+      { event: "audit", time: later.toISOString(), action: "backup_exported", outcome: "failed", backup: BACKUP },
+    ]);
+    expect((await job(["restore", "hunter2", NONE_DELETED], harness, container)).audited).toEqual([
+      { ...event, action: "backup_restored", outcome: "failed" },
+    ]);
+  });
+});

@@ -32,7 +32,7 @@ const TABLE_NAME = /^[A-Za-z][A-Za-z0-9]{2,62}$/;
 const BUDGET = /^([1-9]\d{0,4}|100000)$/;
 
 // The endpoint must be named: without one the exporter sends to a global address, outside South Africa.
-const isConnectionString = (value: string) => {
+export const isConnectionString = (value: string) => {
   const parts = value.split(";").filter((part) => part !== "").map((part) => part.split("="));
   const setting = (name: string) => parts.find(([key]) => key === name)?.[1] ?? "";
   return (
@@ -72,6 +72,12 @@ export function settingsReader(env: NodeJS.ProcessEnv) {
   return { problems, required, storageEndpoint, tableSettings, throwIfInvalid };
 }
 
+/** Where telemetry goes, if anywhere. */
+const telemetrySetting = (env: NodeJS.ProcessEnv) => {
+  const telemetryConnectionString = env.APPLICATIONINSIGHTS_CONNECTION_STRING?.trim();
+  return telemetryConnectionString ? { telemetryConnectionString } : {};
+};
+
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const { problems, required, tableSettings, throwIfInvalid } = settingsReader(env);
 
@@ -99,8 +105,8 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     .map((host) => host.trim())
     .filter((host) => host !== "");
 
-  const telemetryConnectionString = env.APPLICATIONINSIGHTS_CONNECTION_STRING?.trim() || undefined;
-  if (telemetryConnectionString !== undefined && !isConnectionString(telemetryConnectionString)) {
+  const telemetry = telemetrySetting(env);
+  if (telemetry.telemetryConnectionString !== undefined && !isConnectionString(telemetry.telemetryConnectionString)) {
     problems.push("APPLICATIONINSIGHTS_CONNECTION_STRING is not a connection string with an https ingestion endpoint");
   }
 
@@ -120,13 +126,15 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     budgets,
     publicHost: publicHost.toLowerCase(),
     ownHostAliases: ownHostAliases.map((host) => host.toLowerCase()),
-    ...(telemetryConnectionString !== undefined ? { telemetryConnectionString } : {}),
+    ...telemetry,
   };
 }
 
 export interface BackupConfig extends TableSettings {
   blobEndpoint: string;
   backupContainerName: string;
+  /** Not checked here, unlike the app's: a backup must not fail because of it. */
+  telemetryConnectionString?: string;
 }
 
 const CONTAINER_NAME = /^(?=.{3,63}$)[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -139,5 +147,5 @@ export function readBackupConfig(env: NodeJS.ProcessEnv): BackupConfig {
   const backupContainerName = required("BACKUP_CONTAINER_NAME");
   if (backupContainerName && !CONTAINER_NAME.test(backupContainerName)) problems.push("BACKUP_CONTAINER_NAME is not a valid container name");
   throwIfInvalid();
-  return { ...table, blobEndpoint, backupContainerName };
+  return { ...table, blobEndpoint, backupContainerName, ...telemetrySetting(env) };
 }

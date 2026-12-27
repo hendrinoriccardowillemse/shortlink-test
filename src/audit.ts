@@ -8,6 +8,8 @@ import type { Log } from "./log.ts";
 export const AUDIT_EVENT = "audit";
 
 export type AuditAction =
+  | "backup_exported"
+  | "backup_restored"
   | "csp_violation_reported"
   | "owner_page_refused"
   | "owner_page_rate_limited"
@@ -17,7 +19,7 @@ export type AuditAction =
 
 export interface AuditEvent {
   action: AuditAction;
-  /** Missing where there is none to name: a CSP report comes from any browser. */
+  /** Missing where there is none to name: a CSP report comes from any browser, and the backup job runs by itself. */
   actor?: "Owner" | "refused";
   outcome: "refused" | "succeeded" | "rejected" | "failed" | "reported";
   shortCode?: string;
@@ -26,6 +28,12 @@ export interface AuditEvent {
   reports?: number;
   /** How many earlier CSP reports were left out, because too many came at once. */
   unaudited?: number;
+  /** The backup's name and what was written, as in BackupSummary (backupJob.ts). */
+  backup?: string;
+  rows?: number;
+  malformedRows?: number;
+  deletedSince?: number;
+  notInBackup?: number;
 }
 
 export type Audit = (event: AuditEvent) => void;
