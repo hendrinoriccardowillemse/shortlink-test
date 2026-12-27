@@ -10,7 +10,7 @@ param appPrincipalId string
 param backupPrincipalId string
 param workspaceId string
 
-// Built-in roles. A deploy may give the first to the app only, and the others to the backup job only.
+// Built-in roles. A deploy may give the first two to the backup job only, and the last to the app only.
 var tableDataReader = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '76199698-9eea-4c19-bc75-cec21354c6b6')
 var blobDataContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
 var tableDataContributor = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3')

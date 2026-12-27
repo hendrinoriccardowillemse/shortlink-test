@@ -25,7 +25,7 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2025-07-01' = {
   }
 }
 
-// With key-based ingestion off, the app sends as its identity, which needs "Monitoring Metrics
+// With key-based ingestion off, the app and the backup job send as their identities, which need "Monitoring Metrics
 // Publisher". scripts/setup-azure.sh grants it, because a deploy may grant only the data roles.
 resource insights 'Microsoft.Insights/components@2020-02-02' = {
   name: 'appi-shortlink-${environment}'

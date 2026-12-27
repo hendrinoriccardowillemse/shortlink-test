@@ -11,6 +11,7 @@ param tableEndpoint string
 param linksTableName string
 param blobEndpoint string
 param backupContainerName string
+param telemetryConnectionString string
 
 resource job 'Microsoft.App/jobs@2026-01-01' = {
   name: 'caj-shortlink-backup-${environment}'
@@ -55,6 +56,8 @@ resource job 'Microsoft.App/jobs@2026-01-01' = {
             { name: 'STORAGE_BLOB_ENDPOINT', value: blobEndpoint }
             { name: 'BACKUP_CONTAINER_NAME', value: backupContainerName }
             { name: 'AZURE_CLIENT_ID', value: identityClientId }
+            // For its audit events, sent as its own identity. A backup doesn't fail without it.
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: telemetryConnectionString }
           ]
         }
       ]

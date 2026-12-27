@@ -1,5 +1,6 @@
-"""SR8 and SR10: the IaC gate fails if backups outlive their limits, logs are kept for the wrong
-time, the backup job could do more than it needs, or an alert no longer reaches the Owner.
+"""SR2, SR8 and SR10: the IaC gate fails if storage takes account keys, backups outlive their limits,
+logs are kept for the wrong time, the backup job could do more than it needs, or an alert no longer
+reaches the Owner.
 
 Values must be written out in the Bicep file, as in sign_in.py. Each alert and table has a check
 of its own that looks only at that one resource, so scan-infra.py notices when it is missing:
@@ -88,19 +89,22 @@ def emails_owner(properties):
     return at(properties, "enabled") is True and "ownerEmail" in str(at(receiver, "emailAddress"))
 
 
-def watches(*operations):
+def watches(*operations, scope="resource_group"):
     def passes(properties):
         conditions = at(properties, "condition", "allOf")
         if not isinstance(conditions, list):
             return False
-        watched = {at(c, "equals") for any_of in conditions for c in at(any_of, "anyOf") or [] if at(c, "field") == "operationName"}
+        # Exactly one, or none of them could match: an event has only one operation name.
+        any_of = at(only_item([c for c in conditions if at(c, "anyOf") is not None]), "anyOf")
+        if not isinstance(any_of, list) or any(at(c, "field") != "operationName" for c in any_of):
+            return False
         rest = {(at(c, "field"), at(c, "equals")) for c in conditions if at(c, "anyOf") is None}
         return (
             at(properties, "enabled") is True
-            and set(operations) <= watched
+            and set(operations) <= {at(c, "equals") for c in any_of}
             # Anything else here could silence the alert.
             and rest == {("category", "Administrative"), ("status", "Succeeded")}
-            and at(only_item(at(properties, "scopes")), "function", "type") == "resource_group"
+            and at(only_item(at(properties, "scopes")), "function", "type") == scope
             and bool(at(properties, "actions", "actionGroups"))
         )
 
@@ -145,4 +149,13 @@ checks = [
           watches("Microsoft.Authorization/roleAssignments/write", "Microsoft.Authorization/roleAssignments/delete"),
           only="role-assignment-changed"),
     Check("CKV_SHORTLINK_13", "A CSP violation report alerts the Owner (AC15)", "Microsoft.Insights/metricAlerts", counts_csp_reports),
+    Check("CKV_SHORTLINK_14", "Storage refuses account keys (AC10)", "Microsoft.Storage/storageAccounts",
+          lambda properties: at(properties, "allowSharedKeyAccess") is False),
+    Check("CKV_SHORTLINK_15", "Granting or removing a role anywhere in the subscription alerts the Owner", ACTIVITY_ALERT,
+          watches("Microsoft.Authorization/roleAssignments/write", "Microsoft.Authorization/roleAssignments/delete", scope="subscription"),
+          only="subscription-access-changed"),
+    Check("CKV_SHORTLINK_16", "Changing or removing an alert alerts the Owner", ACTIVITY_ALERT,
+          watches(*(f"Microsoft.Insights/{kind}/{change}" for kind in ("activityLogAlerts", "metricAlerts", "actionGroups")
+                    for change in ("write", "delete")), scope="subscription"),
+          only="alerts-changed"),
 ]

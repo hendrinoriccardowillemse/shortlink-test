@@ -205,6 +205,8 @@ export MSYS_NO_PATHCONV=1
 
 LOCATION=southafricanorth
 ENVIRONMENTS=(staging production)
+WATCH_GROUP=rg-shortlink-watch # no deploy identity has any right here
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DEPLOY_ROLE="Shortlink deployer"
 SIGN_IN_APP="Shortlink sign-in"
 ISSUER=https://token.actions.githubusercontent.com
@@ -216,7 +218,7 @@ RBAC_ADMIN=f58310d9-a9f6-439a-9e8d-f62e7b41a168         # Role Based Access Cont
 TABLE_CONTRIBUTOR=0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3  # app: its links table
 TABLE_READER=76199698-9eea-4c19-bc75-cec21354c6b6       # backup job: the links table
 BLOB_CONTRIBUTOR=ba92f5b4-2d11-453d-a403-e96b0029c9fe   # backup job: the backup container
-METRICS_PUBLISHER=3913510d-42f4-4e42-8a64-420c390055eb  # app: sends its telemetry (Monitoring Metrics Publisher)
+METRICS_PUBLISHER=3913510d-42f4-4e42-8a64-420c390055eb  # app and backup job: send telemetry (Monitoring Metrics Publisher)
 ALLOWED_LOCATIONS=e56962a6-4747-49cd-b67b-bf8b01975c4c  # policy: Allowed locations
 
 group()           { echo "rg-shortlink-$1"; }
@@ -254,7 +256,8 @@ github_subject() {
 
 # deploy_role_json is what #13 and #14 need, and no more. Left out on purpose:
 # storage keys and SAS tokens, writing identities or their federated credentials,
-# role assignments, locks, policies, and deleting storage.
+# role assignments, locks, policies, and deleting storage, alerts or log settings. A deploy only
+# ever adds and changes: it is incremental, so it deletes nothing.
 deploy_role_json() {
   cat <<JSON
 {"Name": "$DEPLOY_ROLE",
@@ -279,21 +282,14 @@ deploy_actions() {
 "Microsoft.Storage/storageAccounts/tableServices/write",
 "Microsoft.Storage/storageAccounts/tableServices/tables/write",
 "Microsoft.Storage/storageAccounts/managementPolicies/write",
-"Microsoft.Storage/storageAccounts/managementPolicies/delete",
 "Microsoft.OperationalInsights/workspaces/write",
 "Microsoft.OperationalInsights/workspaces/sharedKeys/action",
 "Microsoft.OperationalInsights/workspaces/tables/write",
 "Microsoft.Insights/components/write",
 "Microsoft.Insights/diagnosticSettings/write",
-"Microsoft.Insights/diagnosticSettings/delete",
 "Microsoft.Insights/actionGroups/write",
-"Microsoft.Insights/actionGroups/delete",
 "Microsoft.Insights/activityLogAlerts/write",
-"Microsoft.Insights/activityLogAlerts/delete",
-"Microsoft.Insights/metricAlerts/write",
-"Microsoft.Insights/metricAlerts/delete",
-"Microsoft.Insights/scheduledQueryRules/write",
-"Microsoft.Insights/scheduledQueryRules/delete"
+"Microsoft.Insights/metricAlerts/write"
 JSON
 }
 
@@ -384,7 +380,7 @@ check() {
 
 run_wizard() {
 
-TOTAL_STAGES=8
+TOTAL_STAGES=9
 
 for tool in az gh; do
   command -v "$tool" >/dev/null 2>&1 || { warn "Install $tool first."; exit 1; }
@@ -464,8 +460,8 @@ stage "Give the identities their rights"
 say "Each deploy identity gets two roles, on its own resource group only:"
 step "'$DEPLOY_ROLE', a custom role with just what the infrastructure needs"
 step "the right to give the app and backup identities their own data roles, and nothing else"
-say "Each app identity gets one role here, because a deploy may not grant it:"
-step "Monitoring Metrics Publisher, to send logs and traces to its own group's Application Insights"
+say "Each app and backup identity gets one role here, because a deploy may not grant it:"
+step "Monitoring Metrics Publisher, to send logs and audit events to its own group's Application Insights"
 need "Create or update the role and its assignments?"
 ROLE_ID=$(deploy_role_id)
 if [[ -z "$ROLE_ID" ]]; then
@@ -490,11 +486,37 @@ for env in "${ENVIRONMENTS[@]}"; do
   assign "$env" "$DEPLOY_PRINCIPAL" "$ROLE_ID"
   assign "$env" "$DEPLOY_PRINCIPAL" "$RBAC_ADMIN" "$(grant_condition "$APP_PRINCIPAL" "$BACKUP_PRINCIPAL")"
   assign "$env" "$APP_PRINCIPAL" "$METRICS_PUBLISHER"
-  say "$env: the deploy identity has its two roles, and the app identity can send telemetry."
+  assign "$env" "$BACKUP_PRINCIPAL" "$METRICS_PUBLISHER"
+  say "$env: the deploy identity has its two roles, and the app and backup identities can send telemetry."
 done
 pause
 
 # ── 6 ─────────────────────────────────────────────────────────────────────
+stage "Watch the alerts themselves"
+say "Creates $WATCH_GROUP with two free alerts that no deploy identity can change:"
+step "someone is given access to the subscription, or to anything in it"
+step "an alert, or who alerts are sent to, is changed or removed"
+note "Each deploy writes its own alerts again, so expect a few of these emails for each deploy."
+note "Azure keeps the address in a global service, so it may be held outside South Africa."
+need "Create or update these alerts?"
+az group create --name "$WATCH_GROUP" --location "$LOCATION" --tags app=shortlink --output none
+WATCH_EMAIL=$(az monitor action-group show --name ag-shortlink-watch --resource-group "$WATCH_GROUP" \
+  --query 'emailReceivers[0].emailAddress' --output tsv 2>/dev/null || true)
+if [[ -z "$WATCH_EMAIL" ]] || confirm "They go to $WATCH_EMAIL. Change that?"; then
+  WATCH_EMAIL=""
+  ask WATCH_EMAIL "Email address for alerts:" || true
+fi
+if [[ ! "$WATCH_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+  warn "That isn't an email address. Re-run the script to try again."
+  exit 1
+fi
+# From the repo's root, because a path like /c/... means nothing to the Azure CLI on Windows.
+(cd "$ROOT" && az deployment group create --name shortlink-watch --resource-group "$WATCH_GROUP" \
+  --template-file infra/watch.bicep --parameters ownerEmail="$WATCH_EMAIL" --output none)
+say "The alerts are on. Azure emails that address to say it was added."
+pause
+
+# ── 7 ─────────────────────────────────────────────────────────────────────
 stage "Register the sign-in"
 say "Registers '$SIGN_IN_APP' with Entra, for personal Microsoft accounts only."
 say "It has no client secret, so there is nothing to store or renew."
@@ -521,7 +543,7 @@ fi
 say "The registration is ready."
 pause
 
-# ── 7 ─────────────────────────────────────────────────────────────────────
+# ── 8 ─────────────────────────────────────────────────────────────────────
 stage "Set the GitHub environment variables"
 say "Stores the IDs the deploy needs on each GitHub environment of $REPO."
 say "They identify; they don't unlock anything, so they aren't secrets."
@@ -540,7 +562,7 @@ for env in "${ENVIRONMENTS[@]}"; do
 done
 pause
 
-# ── 8 ─────────────────────────────────────────────────────────────────────
+# ── 9 ─────────────────────────────────────────────────────────────────────
 stage "Check everything"
 say "Reading the settings back. This changes nothing."
 for env in "${ENVIRONMENTS[@]}"; do
@@ -570,11 +592,18 @@ for env in "${ENVIRONMENTS[@]}"; do
     "$(grant_condition "$APP_PRINCIPAL" "$BACKUP_PRINCIPAL")"
   check "the app identity can send telemetry" \
     "$(assigned_roles "$APP_PRINCIPAL" | grep -cxF "$(printf '%s\t%s' "$SCOPE" "$METRICS_PUBLISHER")" || true)" 1
+  check "the backup identity can send its audit events" \
+    "$(assigned_roles "$BACKUP_PRINCIPAL" | grep -cxF "$(printf '%s\t%s' "$SCOPE" "$METRICS_PUBLISHER")" || true)" 1
   check "GitHub has the right deploy identity" \
     "$(gh variable get AZURE_CLIENT_ID --env "$env" 2>/dev/null || true)" "$(identity_field "$DEPLOY" "$env" clientId)"
 done
 printf '\n'
 say "shared"
+check "the deploy identities can't delete alerts or log settings" \
+  "$(az role definition list --name "$DEPLOY_ROLE" --custom-role-only true --scope "$(group_scope staging)" \
+    --query "length([0].permissions[0].actions[?starts_with(@, 'Microsoft.Insights/') && !ends_with(@, '/write')])" --output tsv)" 0
+check "both alerts on access and on alerts are on" \
+  "$(az monitor activity-log alert list --resource-group "$WATCH_GROUP" --query 'length([?enabled])' --output tsv)" 2
 check "production has its delete lock" \
   "$(az lock list --resource-group "$(group production)" --query "length([?name=='no-delete' && level=='CanNotDelete'])" --output tsv)" 1
 check "the sign-in accepts personal Microsoft accounts only" \
