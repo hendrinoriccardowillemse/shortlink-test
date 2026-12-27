@@ -75,6 +75,8 @@ jobs:
           # A secret only so that GitHub hides it: these logs are public.
           OWNER_OBJECT_ID: ${{ secrets.OWNER_OBJECT_ID }}
           OWNER_TENANT_ID: ${{ vars.OWNER_TENANT_ID }}
+          # A secret for the same reason.
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
         run: |
           az bicep install --version v0.50.24
           bash scripts/deploy-azure.sh staging

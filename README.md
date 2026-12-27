@@ -45,3 +45,70 @@ node dist/backup.js restore links-2026-12-27.jsonl     # that backup, into an em
 - Don't create Short links until it has finished.
 - A Short link deleted after the backup was made works again after a restore: delete it again.
 - If it stops part-way (`restore_stopped`), the table holds part of the backup. Empty the table, then restore again.
+
+In Azure, each environment's backup job runs at 01:00 UTC. Backups are deleted after 14 days, and can be recovered for 7 more. Nothing alerts on a failed backup by default (`docs/agents/platform.md`, Alerts), so look now and then:
+
+```sh
+az containerapp job execution list --name caj-shortlink-backup-production --resource-group rg-shortlink-production --output table
+```
+
+### Restoring a backup
+
+For the subscription's owner, in [Azure Cloud Shell](https://shell.azure.com) (Bash). The backup job can't normally write to the links table, so you let it do so for this one run. Expect an alert email for each role you grant or remove. These steps haven't been run in Azure yet: try them on staging first.
+
+1. Set these, and list the backups in the portal (storage account, Containers, `backups`; this needs a data role for your own account) or take the date from the job's executions.
+
+   ```sh
+   ENVIRONMENT=staging
+   BACKUP=links-2026-12-27.jsonl
+   GROUP=rg-shortlink-$ENVIRONMENT
+   JOB=caj-shortlink-backup-$ENVIRONMENT
+   ACCOUNT=$(az storage account list --resource-group $GROUP --query '[0].name' --output tsv)
+   TABLE=$(az storage account show --name $ACCOUNT --resource-group $GROUP --query id --output tsv)/tableServices/default/tables/links
+   PRINCIPAL=$(az identity show --name id-shortlink-backup-$ENVIRONMENT --resource-group $GROUP --query principalId --output tsv)
+   ```
+
+2. If the links table is gone, deploy the environment again to make an empty one. If it holds rows, empty it first (below).
+3. Let the job write to the links table, then wait 10 minutes for that to take effect.
+
+   ```sh
+   az role assignment create --assignee-object-id $PRINCIPAL --assignee-principal-type ServicePrincipal \
+     --role "Storage Table Data Contributor" --scope $TABLE
+   ```
+
+4. Start the job with the restore's arguments. This changes that one run, not the nightly schedule. Check that `restore.yaml` has `restore` and the backup's name under `args`.
+
+   ```sh
+   az containerapp job show --name $JOB --resource-group $GROUP --query properties.template --output yaml \
+     | sed -E "s/^( *)- export\$/\1- restore\n\1- $BACKUP/" > restore.yaml
+   az containerapp job start --name $JOB --resource-group $GROUP --yaml restore.yaml
+   az containerapp job execution list --name $JOB --resource-group $GROUP --output table
+   ```
+
+5. Read what it logged, a few minutes later, in the portal: `log-shortlink-<environment>`, Logs, `ContainerAppConsoleLogs | where Log has_any ("backup_restored", "restore_stopped", "backup_job_failed")`. If it stopped part-way, empty the table and go back to step 4.
+6. Take the right away again. Production's delete lock refuses this, so lift it and put it straight back.
+
+   ```sh
+   [ $ENVIRONMENT = production ] && az lock delete --name no-delete --resource-group $GROUP
+   az role assignment delete --assignee $PRINCIPAL --role "Storage Table Data Contributor" --scope $TABLE
+   [ $ENVIRONMENT = production ] && az lock create --name no-delete --lock-type CanNotDelete --resource-group $GROUP \
+     --notes "Production holds data that can't be rebuilt."
+   az role assignment list --scope $TABLE --query '[].roleDefinitionName' --output tsv
+   az lock list --resource-group $GROUP --output table
+   ```
+
+   The list must show one Storage Table Data Contributor (the app) and one Storage Table Data Reader (the job).
+
+**Emptying the links table** means deleting it and making it again, because the Azure CLI can't delete these rows (their row key is empty). This destroys every Short link in it, so be sure you have the backup you want. Azure keeps the name for a minute or so after the delete, so the `az rest` command may need a few tries.
+
+```sh
+[ $ENVIRONMENT = production ] && az lock delete --name no-delete --resource-group $GROUP
+az resource delete --ids $TABLE
+sleep 60
+az rest --method put --url "https://management.azure.com$TABLE?api-version=2025-06-01" --body '{}'
+[ $ENVIRONMENT = production ] && az lock create --name no-delete --lock-type CanNotDelete --resource-group $GROUP \
+  --notes "Production holds data that can't be rebuilt."
+az role assignment list --scope $TABLE --query '[].roleDefinitionName' --output tsv
+```
+
+If a role is missing from that list, deploy the environment again for the app's and the job's own, and repeat step 3 for the restore's.

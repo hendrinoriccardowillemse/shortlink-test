@@ -11,6 +11,7 @@ How the DevSecOps skills treat this repo. Read by `threat-model`, `secure-design
 | Click total | count per link | Internal | An aggregate; identifies no one |
 | Creator account (only if accounts are added) | email, sign-in identifiers | Confidential | Personal information under POPIA |
 | Request logs | client IP address, user agent | Confidential | An IP address is personal information under POPIA |
+| Owner's address for alerts | email | Confidential | Personal information under POPIA. Azure's alerting is a global service, so it may be held outside South Africa |
 
 Clicks are counted, not recorded: no per-click IP address, user agent or referrer is stored.
 
