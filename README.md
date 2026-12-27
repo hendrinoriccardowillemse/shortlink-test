@@ -63,6 +63,8 @@ Configuration comes from the environment; see `.env.example`. None of it is secr
 
 `CLICKS_PER_MINUTE`, `OWNER_PAGE_REQUESTS_PER_MINUTE` and `CSP_REPORTS_PER_MINUTE` set how many requests one client may make in a minute before it gets a 429. A client is the address the ingress adds to `X-Forwarded-For`, or its /64 network for IPv6. Requests without a usable address share one budget, which includes all requests to a local run. `CLICKS_PER_MINUTE` also covers every request that isn't for the Owner page, a CSP report or `/health`. All clients together can have 30 CSP reports a minute recorded; past that, reports get a 429 too. `/health` has no limit: requests within 3 seconds share one storage check.
 
+`/robots.txt` asks every bot to open nothing, and every response asks search engines not to list it. Neither stops a bot that ignores them: its Clicks work, and count. A site that respects them may show no preview of a Short link.
+
 `APPLICATIONINSIGHTS_CONNECTION_STRING` turns on telemetry. Without it the app writes its logs to stdout and traces nothing. `docs/agents/platform.md` says what is sent and which table it lands in.
 
 ## Backup job

@@ -1,5 +1,5 @@
-// The one place responses are written. Every response gets the security headers and
-// `Cache-Control: no-store`, and a caller can't override either.
+// The one place responses are written. Every response gets the security headers, the one that asks
+// search engines not to list it, and `Cache-Control: no-store`, and a caller can't override any of them.
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { CSP_REPORT_PATH } from "./routes.ts";
@@ -30,6 +30,8 @@ const securityHeaders = ({ csp, referrer }: Policy): Record<string, string> => (
   "Content-Security-Policy": csp,
   "Reporting-Endpoints": `csp="${CSP_REPORT_PATH}"`,
   "Cache-Control": "no-store",
+  // For search engines that open a page although robots.txt asks them not to.
+  "X-Robots-Tag": "noindex, nofollow",
 });
 
 const SECURITY_HEADER_NAMES = new Set(Object.keys(securityHeaders(DEFAULT_POLICY)).map((name) => name.toLowerCase()));

@@ -15,11 +15,19 @@ import {
   HEALTH_PATH,
   OWNER_PAGE_PATH,
   OWNER_SHORT_LINKS_PATH,
+  ROBOTS_PATH,
   shortCodeToDelete,
 } from "./routes.ts";
 import { isShortCode } from "./shortCode.ts";
 
-const FIXED_PATHS = new Set([HEALTH_PATH, OWNER_PAGE_PATH, OWNER_SHORT_LINKS_PATH, COPY_SCRIPT_PATH, CSP_REPORT_PATH]);
+const FIXED_PATHS = new Set([
+  HEALTH_PATH,
+  OWNER_PAGE_PATH,
+  OWNER_SHORT_LINKS_PATH,
+  COPY_SCRIPT_PATH,
+  CSP_REPORT_PATH,
+  ROBOTS_PATH,
+]);
 const SHORT_LINK_ROUTE = "/:shortCode";
 const DELETE_ROUTE = deletePath(":shortCode");
 const OTHER = "other";
