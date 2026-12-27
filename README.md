@@ -17,9 +17,44 @@ git config core.hooksPath .githooks   # once per clone, to turn the hook on
 
 ## Pipeline
 
-`.github/workflows/ci.yml` runs the gates on every push and pull request: quality, secrets, SAST, dependencies, infrastructure and the container image, plus an SBOM. The dependency gate blocks on moderate and above in production packages, and on high and above in all packages. On `main`, `.github/workflows/deploy.yml` runs the gates again, pushes the image they scanned to GitHub Container Registry, then deploys it to staging and smoke-tests it.
+`.github/workflows/ci.yml` runs the gates on every push and pull request: quality, secrets, SAST, dependencies, infrastructure and the container image, plus an SBOM. The dependency gate blocks on moderate and above in production packages, and on high and above in all packages. On `main`, `.github/workflows/deploy.yml` runs the gates again, pushes the image they scanned to GitHub Container Registry, then deploys it to staging and smoke-tests it. Once staging passes and the Owner approves, it does the same with that image in production.
 
 `bash scripts/setup-github.sh` walks the repo owner through the GitHub settings the pipeline relies on. `bash scripts/setup-azure.sh` does the same for Azure and the Entra sign-in. Both are safe to re-run. After an Azure change, start the "Azure access check" workflow: it tries to break the limits on the deploy identities, and must pass.
+
+### Smoke tests
+
+After each deploy, `scripts/smoke-test.sh` checks that:
+
+- `/health` answers 200, with the security headers
+- a request with forged principal headers for the Owner, and no session, is redirected to sign in
+- the environment's smoke-test Short link redirects with 302
+
+Anything else fails the deploy. The new version stays live, so act on it:
+
+- **A forged Owner isn't redirected to sign in.** A 429 or 503 may only be a busy or starting app: re-run the job. For any other answer, take the app offline: `az containerapp ingress disable --name ca-shortlink-<env> --resource-group rg-shortlink-<env>`. The next deploy turns it back on, so fix the cause first.
+- **Anything else.** Fix it and deploy again.
+
+### The smoke-test Short link
+
+The pipeline can't create a Short link, because its identity has no access to the data. So the Owner creates one by hand, once for each environment. Until then every deploy to that environment fails.
+
+1. Sign in to the Owner page and create a Short link to exactly `https://example.com/`.
+2. Store its Short code, the last 8 characters: `gh variable set SMOKE_TEST_SHORT_CODE --env <env> --body <Short code>`.
+
+Don't delete it. Each deploy adds one to its Click total. If the links table is ever emptied without a restore, do these steps again.
+
+### Deploying to production
+
+A deploy to production waits for the Owner: open the run on GitHub, choose **Review deployments**, then approve or reject. Reject the older runs, because approving one puts its older version live. An approval nobody gives in 30 days fails the run. Waiting approvals don't hold up staging.
+
+**The first deploy always fails**, at the smoke-test Short link, because production has no Short link yet. Once it has:
+
+1. Check that every other line in its log says `PASS`.
+2. Run `bash scripts/setup-azure.sh`, which gives the sign-in production's address.
+3. Create production's smoke-test Short link, as above.
+4. Choose **Re-run failed jobs** on the same run and approve it again. It deploys the same image, and must pass.
+
+GitHub tells the person whose push or merge started a run when it fails. For that, the Owner needs **Actions** turned on, by email or on GitHub, under [notification settings](https://github.com/settings/notifications).
 
 ## Configuration
 

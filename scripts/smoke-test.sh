@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
 #
-# Checks a deployed Shortlink from outside: it is healthy and sends its security headers.
-# #15 adds the forged-Owner test and a Short link that redirects.
+# Checks a deployed Shortlink from outside, after every deploy:
+#   - it is healthy and sends its security headers
+#   - a forged Owner, with no session, is redirected to sign in (AC5)
+#   - the environment's smoke-test Short link still redirects
 #
-#   smoke-test.sh https://<host>
+#   smoke-test.sh https://<host>       http only for 127.0.0.1, in the tests
+#
+# Needs OWNER_OBJECT_ID, OWNER_TENANT_ID and SMOKE_TEST_SHORT_CODE. Without the last one it
+# still runs every other check, then fails: README.md, "The smoke-test Short link".
+#
+# These logs are public. GitHub hides only the exact object ID, not the encoded header that
+# holds it, so nothing here prints the forged headers, or any answer to them but its status.
 
+# A caller's `bash -x` would print them too.
+{ set +x; } 2>/dev/null
 set -uo pipefail
 
 URL="${1:-}"
-[[ "$URL" == http*://* ]] || { echo "usage: $0 https://<host>" >&2; exit 2; }
+URL="${URL%/}"
+[[ "$URL" == https://?* || "$URL" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || { echo "usage: $0 https://<host>" >&2; exit 2; }
+for name in OWNER_OBJECT_ID OWNER_TENANT_ID; do
+  [[ "${!name:-}" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || { echo "$name is not set to a GUID" >&2; exit 2; }
+done
 
 FAILED=0
 pass() { echo "PASS  $1"; }
@@ -35,6 +49,55 @@ has content-security-policy "default-src 'none'"
 has content-security-policy "frame-ancestors 'none'"
 has x-content-type-options nosniff
 has referrer-policy no-referrer
+
+# answer PATH asks once, follows nothing, and prints the status, then the full URL it redirects
+# to. Extra request headers come on stdin, so they never show in the process list. An answer
+# is final: a 429 or a cold-start error must fail the deploy, not be tried again until it passes.
+answer() {
+  curl --silent --max-time 20 --output /dev/null --header @- --write-out '%{http_code} %{redirect_url}' "$URL$1"
+}
+
+# forged_headers is what the platform's sign-in puts on a request from the Owner: every header
+# src/ownerGate.ts reads, and the others that come with it.
+forged_headers() {
+  local claims=http://schemas.microsoft.com/identity/claims principal
+  principal=$(printf '{"auth_typ":"aad","name_typ":"name","role_typ":"roles","claims":[{"typ":"%s/objectidentifier","val":"%s"},{"typ":"%s/tenantid","val":"%s"}]}' \
+    "$claims" "$OWNER_OBJECT_ID" "$claims" "$OWNER_TENANT_ID" | base64 | tr -d '\r\n')
+  printf '%s\n' \
+    "X-MS-CLIENT-PRINCIPAL: $principal" \
+    "X-MS-CLIENT-PRINCIPAL-ID: $OWNER_OBJECT_ID" \
+    "X-MS-CLIENT-PRINCIPAL-NAME: smoke-test" \
+    "X-MS-CLIENT-PRINCIPAL-IDP: aad"
+}
+
+# Without the platform in front, these headers do get in as the Owner (test/smoke-test.test.ts).
+read -r STATUS LOCATION < <(forged_headers | answer /owner; echo)
+if [[ "$STATUS" == 302 && "$LOCATION" == "$URL/.auth/login/aad?post_login_redirect_uri=%2Fowner" ]]; then
+  pass "a forged Owner is redirected to sign in"
+else
+  [[ "$STATUS" == 000 ]] && STATUS="no answer"
+  fail "a forged Owner gets $STATUS from the Owner page, not a redirect to sign in"
+fi
+
+# The Owner makes this Short link by hand, always to this Destination: a harmless page kept for
+# examples. It isn't visited. Each run counts as a Click.
+DESTINATION=https://example.com/
+CODE="${SMOKE_TEST_SHORT_CODE:-}"
+if [[ -z "$CODE" ]]; then
+  fail "SMOKE_TEST_SHORT_CODE is not set on this GitHub environment: see \"The smoke-test Short link\" in README.md"
+elif [[ ! "$CODE" =~ ^[A-Za-z0-9]{8}$ ]]; then
+  fail "SMOKE_TEST_SHORT_CODE is not a Short code: 8 letters and digits, without the host"
+else
+  read -r STATUS LOCATION < <(answer "/$CODE" </dev/null; echo)
+  if [[ "$STATUS" != 302 ]]; then
+    [[ "$STATUS" == 000 ]] && STATUS=nothing
+    fail "the smoke-test Short link answers $STATUS, not 302"
+  elif [[ "${LOCATION%/}" != "${DESTINATION%/}" ]]; then
+    fail "the smoke-test Short link redirects, but not to $DESTINATION"
+  else
+    pass "the smoke-test Short link redirects with 302"
+  fi
+fi
 
 if (( FAILED )); then echo "$FAILED check(s) failed"; exit 1; fi
 echo "Every check passed"
