@@ -97,3 +97,29 @@ describe("starting the app with aliases of its own host", () => {
     expect(output).not.toContain("bad-alias-value");
   });
 });
+
+describe("starting the app with rate-limit budgets", () => {
+  it("listens when both are whole numbers", async () => {
+    const { output } = await startWith({
+      ...COMPLETE_SETTINGS,
+      PORT: await freePort(),
+      CLICKS_PER_MINUTE: "60",
+      OWNER_PAGE_REQUESTS_PER_MINUTE: "20",
+    });
+
+    expect(output).toContain('"listening"');
+  });
+
+  it.each(["CLICKS_PER_MINUTE", "OWNER_PAGE_REQUESTS_PER_MINUTE"])(
+    "exits rather than run without a limit when %s is not a whole number above 0",
+    async (name) => {
+      for (const value of ["", "0", "-5", "1.5", "1e9", "Infinity", "lots"]) {
+        const { code, output } = await startWith({ ...COMPLETE_SETTINGS, PORT: await freePort(), [name]: value });
+
+        expect(code, value).toBe(1);
+        expect(output).toContain(`${name} is not a whole number from 1 to 100000`);
+      }
+    },
+    30_000,
+  );
+});

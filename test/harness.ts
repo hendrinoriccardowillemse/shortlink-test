@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { AzureNamedKeyCredential, RestError, TableClient, type TableServiceClientOptions } from "@azure/data-tables";
 import { inject } from "vitest";
-import { createApp } from "../src/app.ts";
+import { createApp, type Budgets } from "../src/app.ts";
 import type { Clock } from "../src/clock.ts";
 import { createTableLinkStore } from "../src/tableLinkStore.ts";
 import type { LinkStore } from "../src/linkStore.ts";
@@ -69,6 +69,8 @@ export interface HarnessOptions {
   storageUnreachable?: boolean;
   /** Other hosts the service answers on, besides PUBLIC_HOST. */
   ownHostAliases?: string[];
+  /** Each client's budgets per minute; roomy unless a test is about them. */
+  budgets?: Partial<Budgets>;
 }
 
 export interface Harness {
@@ -103,6 +105,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     generateShortCode: options.generateShortCode ?? (() => "AAAAAAAA"),
     owner: OWNER,
     publicHost: PUBLIC_HOST,
+    budgets: { clicks: 1000, ownerPage: 1000, ...options.budgets },
     ...(options.ownHostAliases ? { ownHostAliases: options.ownHostAliases } : {}),
     log: (event, fields = {}) => logs.push(JSON.stringify({ event, ...fields })),
   });

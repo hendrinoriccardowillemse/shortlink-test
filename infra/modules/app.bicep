@@ -107,6 +107,8 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
             { name: 'OWNER_OBJECT_ID', value: ownerObjectId }
             { name: 'OWNER_TENANT_ID', value: ownerTenantId }
             { name: 'PUBLIC_HOST', value: publicHost }
+            { name: 'CLICKS_PER_MINUTE', value: '120' }
+            { name: 'OWNER_PAGE_REQUESTS_PER_MINUTE', value: '30' }
           ]
           probes: [
             {
@@ -123,7 +125,8 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
               failureThreshold: 3
             }
             {
-              // A new version gets no traffic until it can reach storage.
+              // A new version gets no traffic until it can reach storage. The app reuses a storage
+              // check for 3 seconds, so keep the period longer than that.
               type: 'Readiness'
               httpGet: { path: '/health', port: 8080 }
               periodSeconds: 5
