@@ -1,7 +1,22 @@
 // Structured JSON logs on stdout. Callers pass only named, non-personal fields:
 // never a Destination, a client address, a header, or a raw error (storage errors
 // carry the request's headers, including its authorization).
-export type LogFields = Record<string, string | number | boolean>;
+// The names are listed so that a new one is a decision: telemetryFilter.ts drops any other.
+export const LOG_FIELD_NAMES = [
+  "reason",
+  "errorName",
+  "statusCode",
+  "attempt",
+  "port",
+  // Audit events.
+  "action",
+  "actor",
+  "outcome",
+  "shortCode",
+  "time",
+] as const;
+
+export type LogFields = { [Name in (typeof LOG_FIELD_NAMES)[number]]?: string | number | boolean };
 
 export type Log = (event: string, fields?: LogFields) => void;
 
