@@ -1,4 +1,5 @@
 // All configuration comes from the environment, and none of it is secret.
+import type { Budgets } from "./app.ts";
 import type { OwnerIdentity } from "./ownerGate.ts";
 
 /** How to reach the links table, for the app and the backup job. */
@@ -13,6 +14,8 @@ export interface Config extends TableSettings {
   port: number;
   /** The Owner's object ID and tenant ID: the only principal the Owner gate lets in. */
   owner: OwnerIdentity;
+  /** How many requests one client may make in a minute. */
+  budgets: Budgets;
   /** The service's public host, which Short links are built on. */
   publicHost: string;
   /** Other hosts that reach the service, such as the platform's default one; no Destination may be on them either. */
@@ -23,6 +26,8 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 
 const TABLE_NAME = /^[A-Za-z][A-Za-z0-9]{2,62}$/;
+
+const BUDGET = /^([1-9]\d{0,4}|100000)$/;
 
 /** Reads settings and collects their problems, which name the setting, never its value. */
 export function settingsReader(env: NodeJS.ProcessEnv) {
@@ -56,11 +61,23 @@ export function settingsReader(env: NodeJS.ProcessEnv) {
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const { problems, required, tableSettings, throwIfInvalid } = settingsReader(env);
 
+  // Optional, but a value that is set must be a real limit: the app never runs without one.
+  const budget = (name: string, otherwise: number) => {
+    const value = env[name];
+    if (value === undefined) return otherwise;
+    if (!BUDGET.test(value)) problems.push(`${name} is not a whole number from 1 to 100000`);
+    return Number(value);
+  };
+
   const table = tableSettings();
   const ownerObjectId = required("OWNER_OBJECT_ID");
   const ownerTenantId = required("OWNER_TENANT_ID");
   const publicHost = required("PUBLIC_HOST");
   const port = Number(env.PORT ?? "8080");
+  const budgets = {
+    clicks: budget("CLICKS_PER_MINUTE", 120),
+    ownerPage: budget("OWNER_PAGE_REQUESTS_PER_MINUTE", 30),
+  };
   // Optional: a comma-separated list.
   const ownHostAliases = (env.OWN_HOST_ALIASES ?? "")
     .split(",")
@@ -80,6 +97,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     ...table,
     port,
     owner: { objectId: ownerObjectId, tenantId: ownerTenantId },
+    budgets,
     publicHost: publicHost.toLowerCase(),
     ownHostAliases: ownHostAliases.map((host) => host.toLowerCase()),
   };
